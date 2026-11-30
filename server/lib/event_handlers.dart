@@ -137,6 +137,14 @@ Router eventRouter(Db db, Config cfg) {
 
   bool canManage(String role) => isManagerLike(role);
 
+  /// Semua role boleh membuat event. Ubah/hapus hanya Manager/BOD/Super Admin
+  /// atau pembuatnya sendiri.
+  bool canEditEvent(Map<String, dynamic> actor, Map<String, dynamic> e) {
+    if (isManagerLike(actor['role'] as String)) return true;
+    return (e['created_by'] as String? ?? '').trim().toLowerCase() ==
+        (actor['full_name'] as String? ?? '').trim().toLowerCase();
+  }
+
   String? validateEvent(Map<String, dynamic> b) {
     if (((b['name'] ?? '') as String).trim().length < 3) {
       return 'Nama event minimal 3 karakter.';
@@ -753,9 +761,6 @@ Router eventRouter(Db db, Config cfg) {
   r.post('/events', (Request req) async {
     try {
       final actor = await me(req);
-      if (!canManage(actor['role'] as String)) {
-        throw const _Http(403, 'Hanya Manager dan Super Admin yang dapat membuat atau mengubah event.');
-      }
       final body = await readJson(req);
       final e = await db.pool.runTx((tx) => writeEvent(tx, actor, body, null));
       final thr = await db.pool.runTx(thresholds);
@@ -768,8 +773,15 @@ Router eventRouter(Db db, Config cfg) {
   r.put('/events/<id>', (Request req, String id) async {
     try {
       final actor = await me(req);
-      if (!canManage(actor['role'] as String)) {
-        throw const _Http(403, 'Hanya Manager dan Super Admin yang dapat membuat atau mengubah event.');
+      final existing = await db.pool.runTx((tx) => tx.execute(
+          Sql.named('SELECT * FROM events WHERE id=@i::uuid'),
+          parameters: {'i': id}));
+      if (existing.isEmpty) {
+        throw const _Http(404, 'Event tidak ditemukan. Mungkin sudah dihapus.');
+      }
+      if (!canEditEvent(
+          actor, existing.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v)))) {
+        throw const _Http(403, 'Anda hanya dapat mengubah event yang Anda buat.');
       }
       final body = await readJson(req);
       final e = await db.pool.runTx((tx) => writeEvent(tx, actor, body, id));
@@ -783,9 +795,6 @@ Router eventRouter(Db db, Config cfg) {
   r.delete('/events/<id>', (Request req, String id) async {
     try {
       final actor = await me(req);
-      if (!canManage(actor['role'] as String)) {
-        throw const _Http(403, 'Hanya Manager dan Super Admin yang dapat menghapus event.');
-      }
       await db.pool.runTx((tx) async {
         final cur = await tx.execute(
             Sql.named('SELECT * FROM events WHERE id=@i::uuid'), parameters: {'i': id});
@@ -793,6 +802,9 @@ Router eventRouter(Db db, Config cfg) {
           throw const _Http(404, 'Event tidak ditemukan. Mungkin sudah dihapus.');
         }
         final e = cur.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+        if (!canEditEvent(actor, e)) {
+          throw const _Http(403, 'Anda hanya dapat menghapus event yang Anda buat.');
+        }
         final c = await tx.execute(Sql.named('SELECT username, role FROM event_crew WHERE event_id=@i::uuid'),
             parameters: {'i': id});
         await tx.execute(

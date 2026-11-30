@@ -10,4 +10,11 @@ void main() {
     expect(UserRole.bod.canManageRole(UserRole.staff), isTrue);
     expect(UserRole.bod.canManageRole(UserRole.manager), isFalse);
   });
+
+  test('semua role boleh membuat event', () {
+    expect(UserRole.staff.canManageEvents, isTrue);
+    expect(UserRole.manager.canManageEvents, isTrue);
+    expect(UserRole.bod.canManageEvents, isTrue);
+    expect(UserRole.superadmin.canManageEvents, isTrue);
+  });
 }

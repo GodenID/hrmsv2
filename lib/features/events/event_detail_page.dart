@@ -306,6 +306,8 @@ class _EventDetailPageState extends State<EventDetailPage> {
     final textTheme = Theme.of(context).textTheme;
     final e = _event;
     final me = e.memberFor(user.username);
+    final canEdit = user.role.canManageEvents ||
+        e.createdBy.trim().toLowerCase() == user.fullName.trim().toLowerCase();
 
     return PopScope(
       canPop: !_isDeleting,
@@ -315,7 +317,7 @@ class _EventDetailPageState extends State<EventDetailPage> {
         busy: _busy,
         onRefresh: _load,
         actions: [
-          if (user.role.canManageEvents) ...[
+          if (canEdit) ...[
             isWide
                 ? OutlinedButton.icon(
                     onPressed: _busy ? null : _delete,
@@ -384,7 +386,7 @@ class _EventDetailPageState extends State<EventDetailPage> {
                   InfoRow(
                     label: 'Entity',
                     value: e.entity?.name ?? 'Belum diisi',
-                    trailing: user.role.canManageEvents
+                    trailing: canEdit
                         ? TextButton(
                             onPressed: _busy ? null : _setEntity,
                             child: Text(e.entity == null ? 'Atur' : 'Ubah'),

@@ -13,7 +13,7 @@ import '../../data/app_exception.dart';
 import '../../data/event_repository.dart';
 import 'event_presentation.dart';
 
-/// Buat / edit event (Manager & Super Admin). Pop `true` bila tersimpan.
+/// Buat / edit event. Pop `true` bila tersimpan. Hak edit dihitung server.
 class EventFormPage extends StatefulWidget {
   const EventFormPage({super.key, this.initial});
 

@@ -76,11 +76,9 @@ enum UserRole {
   /// role.
   bool get canViewAnnouncementReaders => true;
 
-  /// Membuat, mengubah & menghapus event — Manager & Super Admin.
-  bool get canManageEvents =>
-      this == UserRole.manager ||
-      this == UserRole.bod ||
-      this == UserRole.superadmin;
+  /// Semua role boleh membuat event. Perubahan dihitung per event oleh
+  /// server: Manager/BOD/Super Admin atau pembuatnya sendiri.
+  bool get canManageEvents => true;
 
   /// Mengatur ambang nilai PO (event kecil/sedang/besar) — Manager &
   /// Super Admin.
