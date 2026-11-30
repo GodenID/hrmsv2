@@ -751,7 +751,17 @@ Router eventRouter(Db db, Config cfg) {
       UPDATE events SET name=@n, company=@c, category_id=@cat, entity_id=@ent::uuid,
         start_date=@sd, end_date=@ed, location=@l, po_value=@po
       WHERE id=@i::uuid RETURNING *
-    '''), parameters: {...params, 'i': id});
+    '''), parameters: {
+      'n': params['n'],
+      'c': params['c'],
+      'cat': params['cat'],
+      'ent': params['ent'],
+      'sd': params['sd'],
+      'ed': params['ed'],
+      'l': params['l'],
+      'po': params['po'],
+      'i': id,
+    });
     if (upd.isEmpty) {
       throw const _Http(404, 'Event tidak ditemukan. Mungkin sudah dihapus.');
     }
