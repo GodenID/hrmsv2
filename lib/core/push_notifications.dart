@@ -228,6 +228,7 @@ abstract final class AppRefresh {
         pingOvertime();
       case 'announcement':
         pingAnnouncements();
+      case 'eventCreated':
       case 'eventCancelled':
       case 'eventToday':
         pingEvents();

@@ -773,6 +773,26 @@ Router eventRouter(Db db, Config cfg) {
       final actor = await me(req);
       final body = await readJson(req);
       final e = await db.pool.runTx((tx) => writeEvent(tx, actor, body, null));
+      final id = (e['id'] as Object).toString();
+      final range =
+          '${(e['start_date'] as DateTime).toIso8601String().substring(0, 10)}'
+          ' – ${(e['end_date'] as DateTime).toIso8601String().substring(0, 10)}';
+      await db.pool.runTx((tx) async {
+        final rows = await tx.execute(Sql.named(
+          'SELECT username FROM users WHERE active AND LOWER(username)<>@me',
+        ), parameters: {'me': (actor['username'] as String).toLowerCase()});
+        for (final row in rows) {
+          await notifyTx(
+            tx,
+            (row.toColumnMap()['username'] as Object).toString(),
+            kind: 'eventCreated',
+            title: 'Event baru: ${e['name']}',
+            body: '$range · ${e['location']}',
+            refType: 'event',
+            refId: id,
+          );
+        }
+      });
       final thr = await db.pool.runTx(thresholds);
       return json(await db.pool.runTx((tx) => itemOf(tx, e, actor, thr)), status: 201);
     } on _Http catch (h) {

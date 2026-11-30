@@ -889,7 +889,7 @@ Router overtimeRouter(Db db, Config cfg) {
           throw _Http(400, 'Tanggal ini tercakup pengajuan $t. Lembur tidak bisa diajukan.');
         }
         final dup = await tx.execute(Sql.named('''
-          SELECT 1 FROM overtime_requests WHERE user_id=@i::uuid AND date=@d
+          SELECT status FROM overtime_requests WHERE user_id=@i::uuid AND date=@d
             AND slot=@slot AND status IN ('pending','approved') LIMIT 1
         '''), parameters: {
           'i': (u['id'] as Object).toString(),
@@ -897,9 +897,11 @@ Router overtimeRouter(Db db, Config cfg) {
           'slot': slot,
         });
         if (dup.isNotEmpty) {
+          final status = (dup.first.toColumnMap()['status'] as String?) ?? '';
+          final suffix = status == 'approved' ? 'sudah disetujui' : 'masih menunggu persetujuan';
           throw _Http(400, slotLabel.isEmpty
-              ? 'Sudah ada pengajuan lembur untuk tanggal ini.'
-              : 'Sudah ada pengajuan lembur $slotLabel untuk tanggal ini.');
+              ? 'Lembur pada tanggal ini sudah diajukan dan $suffix.'
+              : 'Lembur $slotLabel pada tanggal ini sudah diajukan dan $suffix.');
         }
         final ins = await tx.execute(Sql.named('''
           INSERT INTO overtime_requests(user_id, date, start_time, end_time, reason, slot)

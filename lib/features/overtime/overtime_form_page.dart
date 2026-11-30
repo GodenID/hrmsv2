@@ -29,10 +29,67 @@ class _OvertimeFormPageState extends State<OvertimeFormPage> {
   TimeOfDay? _start;
   TimeOfDay? _end;
   OvertimeSlot _slot = OvertimeSlot.morning;
+  List<OvertimeRequest> _mine = const [];
+  bool _loadedMine = false;
   String? _dateError;
   String? _timeError;
   String? _error;
   bool _isSubmitting = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loadedMine) return;
+    _loadedMine = true;
+    _loadMine();
+  }
+
+  Future<void> _loadMine() async {
+    try {
+      final rows = await AppScope.of(context).overtime.fetchRequests(
+            SessionScope.userOf(context),
+          );
+      if (!mounted) return;
+      setState(() => _mine = rows);
+    } catch (_) {}
+  }
+
+  OvertimeRequest? _conflictFor(String division) {
+    final d = _date;
+    if (d == null) return null;
+    final mutiari = isProduksiMutiariDivision(division);
+    final slot = mutiari && d.weekday == DateTime.sunday
+        ? OvertimeSlot.sunday
+        : mutiari
+            ? _slot
+            : OvertimeSlot.single;
+    for (final r in _mine) {
+      final sameDay = r.date.year == d.year &&
+          r.date.month == d.month &&
+          r.date.day == d.day;
+      if (!sameDay || r.slot != slot) continue;
+      if (r.status == RequestStatus.pending ||
+          r.status == RequestStatus.approved) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  String _conflictMessage(OvertimeRequest r) {
+    final kind = switch (r.slot) {
+      OvertimeSlot.morning => 'pagi',
+      OvertimeSlot.evening => 'malam',
+      OvertimeSlot.sunday => 'Minggu',
+      OvertimeSlot.single => '',
+    };
+    final suffix = r.status == RequestStatus.approved
+        ? 'sudah disetujui'
+        : 'masih menunggu persetujuan';
+    return kind.isEmpty
+        ? 'Lembur pada tanggal ini sudah diajukan dan $suffix.'
+        : 'Lembur $kind pada tanggal ini sudah diajukan dan $suffix.';
+  }
 
   @override
   void dispose() {
@@ -129,6 +186,11 @@ class _OvertimeFormPageState extends State<OvertimeFormPage> {
               ? 'Pilih jam mulai dan jam selesai'
               : _rangeError();
     });
+    final conflict = _conflictFor(user.division);
+    if (conflict != null) {
+      setState(() => _error = _conflictMessage(conflict));
+      return;
+    }
     final formOk = _formKey.currentState?.validate() ?? false;
     if (!formOk ||
         _date == null ||
@@ -183,6 +245,7 @@ class _OvertimeFormPageState extends State<OvertimeFormPage> {
     final isMutiari = isProduksiMutiariDivision(division);
     final sunday = _isSundayFor(division);
     final showSlot = isMutiari && !sunday;
+    final conflict = _conflictFor(division);
 
     return PageScaffold(
       title: 'Ajukan lembur',
@@ -195,6 +258,10 @@ class _OvertimeFormPageState extends State<OvertimeFormPage> {
           children: [
             if (_error != null) ...[
               FormErrorBanner(message: _error!),
+              const SizedBox(height: AppSpacing.lg),
+            ],
+            if (conflict != null) ...[
+              FormErrorBanner(message: _conflictMessage(conflict)),
               const SizedBox(height: AppSpacing.lg),
             ],
             LabeledField(
@@ -338,7 +405,7 @@ class _OvertimeFormPageState extends State<OvertimeFormPage> {
               label: 'Kirim pengajuan',
               loadingLabel: 'Mengirim…',
               isLoading: _isSubmitting,
-              onPressed: _submit,
+              onPressed: conflict != null ? null : _submit,
             ),
           ],
         ),

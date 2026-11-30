@@ -72,6 +72,7 @@ enum NotificationKind {
   /// Ada pengajuan cuti / koreksi / luar-area baru yang perlu diproses.
   reviewRequested,
   announcement,
+  eventCreated,
   eventCancelled,
 
   /// Hari ini event yang diikutinya berlangsung (untuk crew).
@@ -119,7 +120,7 @@ enum NotificationKind {
     overtimeApproved || overtimeRejected => NotificationTarget.leave,
     reviewRequested => NotificationTarget.approvals,
     announcement => NotificationTarget.dashboard,
-    eventCancelled || eventToday => NotificationTarget.events,
+    eventCreated || eventCancelled || eventToday => NotificationTarget.events,
     accountRegistered || contractExpiring || contractExpired =>
         NotificationTarget.employees,
     warningIssued || warningExpiring => NotificationTarget.warnings,

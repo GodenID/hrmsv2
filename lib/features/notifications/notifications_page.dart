@@ -309,6 +309,10 @@ class _NotificationRow extends StatelessWidget {
           Icons.campaign_outlined,
           context.accentText,
         ),
+        NotificationKind.eventCreated => (
+          Icons.event_available_outlined,
+          context.accentText,
+        ),
         NotificationKind.eventCancelled => (
           Icons.event_busy_outlined,
           context.danger,

@@ -56,6 +56,8 @@ class NotificationLinkResolver {
           return await _warning(refId);
         case 'announcement':
           return await _announcement(refId);
+        case 'event':
+          return await _event(refId);
       }
     } catch (_) {
       // Jaringan / data hilang: jatuh ke menu tujuan biasa.
@@ -193,5 +195,10 @@ class NotificationLinkResolver {
   Future<bool> _announcement(String id) async {
     final a = await deps.announcements.open(viewer: user, id: id);
     return pushRoute(ShellTab.dashboard, ShellRoutes.announcementDetail, a);
+  }
+
+  Future<bool> _event(String id) async {
+    final e = await deps.events.fetchEvent(user, id: id);
+    return pushRoute(ShellTab.events, ShellRoutes.eventDetail, e);
   }
 }
