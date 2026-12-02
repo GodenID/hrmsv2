@@ -869,7 +869,7 @@ Router eventRouter(Db db, Config cfg) {
       final role = ((b['role'] ?? '') as String).trim();
       final note = ((b['note'] ?? '') as String).trim();
       if (note.length > 80) throw const _Http(422, 'Keterangan maksimal 80 karakter.');
-      final updated = await db.pool.runTx((tx) async {
+      await db.pool.runTx((tx) async {
         final roleRs = await tx.execute(Sql.named(
           'SELECT label, requires_note FROM event_crew_roles WHERE code=@c',
         ), parameters: {'c': role});
@@ -890,8 +890,18 @@ Router eventRouter(Db db, Config cfg) {
         if (rs.isEmpty) throw const _Http(404, 'Partisipan tidak ditemukan.');
         return rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
       });
+      final eventRow = await db.pool.runTx((tx) => tx.execute(
+          Sql.named('SELECT * FROM events WHERE id=@i::uuid'),
+          parameters: {'i': id}));
+      if (eventRow.isEmpty) {
+        throw const _Http(404, 'Event tidak ditemukan.');
+      }
       final thr = await db.pool.runTx(thresholds);
-      return json(await db.pool.runTx((tx) => itemOf(tx, updated, actor, thr)));
+      return json(await db.pool.runTx((tx) => itemOf(
+          tx,
+          eventRow.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v)),
+          actor,
+          thr)));
     } on _Http catch (h) {
       return json({'message': h.message}, status: h.status);
     }
