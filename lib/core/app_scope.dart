@@ -55,7 +55,7 @@ class AppDependencies {
   }) {
     final store = sessionStorage ?? MemorySessionStorage();
     return AppDependencies(
-      auth: ApiAuthRepository(baseUrl: baseUrl),
+      auth: ApiAuthRepository(baseUrl: baseUrl, sessionStorage: store),
       attendance: ApiAttendanceRepository(
         baseUrl: baseUrl,
         sessionStorage: store,

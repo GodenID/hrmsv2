@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../core/session_storage.dart';
 import '../auth_repository.dart';
 
 /// Base URL API, diisi via `--dart-define=API_BASE_URL=https://api.domain`.
@@ -15,12 +16,17 @@ class ApiConfig {
 
 /// [AuthRepository] yang bicara ke backend Shelf + PostgreSQL.
 class ApiAuthRepository implements AuthRepository {
-  ApiAuthRepository({http.Client? client, String? baseUrl})
-      : _client = client ?? http.Client(),
-        _base = (baseUrl ?? ApiConfig.baseUrl).replaceAll(RegExp(r'/$'), '');
+  ApiAuthRepository({
+    http.Client? client,
+    String? baseUrl,
+    required SessionStorage sessionStorage,
+  })  : _client = client ?? http.Client(),
+        _base = (baseUrl ?? ApiConfig.baseUrl).replaceAll(RegExp(r'/$'), ''),
+        _sessions = sessionStorage;
 
   final http.Client _client;
   final String _base;
+  final SessionStorage _sessions;
 
   Uri _u(String path) => Uri.parse('$_base$path');
 
@@ -73,7 +79,7 @@ class ApiAuthRepository implements AuthRepository {
   }) async {
     final res = await _client.post(
       _u('/admin/impersonate'),
-      headers: _h(),
+      headers: _h(await _sessions.readToken()),
       body: jsonEncode({'username': username}),
     );
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
