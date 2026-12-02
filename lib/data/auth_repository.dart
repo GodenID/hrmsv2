@@ -15,6 +15,12 @@ abstract class AuthRepository {
   /// beruntun untuk satu username mengunci login selama 15 menit. Pesan
   /// galat menyebut sisa waktu tunggu; login yang berhasil menghapus
   /// hitungan gagal.
+  /// Super Admin melihat akun lain tanpa bisa mengubah data.
+  Future<({String token, AuthUser user, DateTime expiresAt})> impersonate(
+    AuthUser actor, {
+    required String username,
+  });
+
   Future<AuthSession> login({
     required String username,
     required String password,

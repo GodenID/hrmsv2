@@ -473,4 +473,37 @@ class ApiEventRepository implements EventRepository {
     _ping();
     return _item(jsonDecode(res.body) as Map<String, dynamic>);
   }
+
+  @override
+  Future<EventItem> updateCrew(
+    AuthUser actor, {
+    required String eventId,
+    required String username,
+    required String role,
+    required String note,
+  }) async {
+    final res = await _client.put(
+      Uri.parse('$_base/events/$eventId/crew/${Uri.encodeComponent(username)}'),
+      headers: await _h(),
+      body: jsonEncode({'role': role, 'note': note}),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    _ping();
+    return _item(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<EventItem> removeCrew(
+    AuthUser actor, {
+    required String eventId,
+    required String username,
+  }) async {
+    final res = await _client.delete(
+      Uri.parse('$_base/events/$eventId/crew/${Uri.encodeComponent(username)}'),
+      headers: await _h(),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    _ping();
+    return _item(jsonDecode(res.body) as Map<String, dynamic>);
+  }
 }

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../app_routes.dart';
 import '../../core/app_scope.dart';
+import '../../core/impersonation.dart';
 import '../../core/push_notifications.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/brand_mark.dart';
@@ -497,6 +499,56 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  Future<void> _stopImpersonation() async {
+    final session = await stopImpersonation(AppScope.of(context));
+    if (!mounted || session == null) return;
+    Navigator.of(context).pushReplacementNamed(
+      AppRoutes.home,
+      arguments: session,
+    );
+  }
+
+  Widget _withImpersonationBanner(Widget child) =>
+      ValueListenableBuilder<String?>(
+        valueListenable: impersonatedUser,
+        builder: (context, username, _) {
+          if (username == null) return child;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                color: context.warningSubtle,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.visibility_outlined,
+                      size: 18,
+                      color: context.warning,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Sedang melihat akun $username (hanya baca).',
+                        style: TextStyle(color: context.warning),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _stopImpersonation,
+                      child: const Text('Kembali ke akun saya'),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(child: child),
+            ],
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     final isWide = AppSpacing.isSidebarLayout(MediaQuery.sizeOf(context).width);
@@ -532,7 +584,7 @@ class _AppShellState extends State<AppShell> {
             onPopInvokedWithResult: _handleBack,
             child: Scaffold(
               backgroundColor: context.surface,
-              body: isWide
+              body: _withImpersonationBanner(isWide
                   ? Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -554,7 +606,7 @@ class _AppShellState extends State<AppShell> {
                         ),
                       ],
                     )
-                  : pages,
+                  : pages),
               bottomNavigationBar: isWide ? null : _buildBottomBar(),
             ),
           ),

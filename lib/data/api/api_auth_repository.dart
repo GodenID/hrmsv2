@@ -67,6 +67,26 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<({String token, AuthUser user, DateTime expiresAt})> impersonate(
+    AuthUser actor, {
+    required String username,
+  }) async {
+    final res = await _client.post(
+      _u('/admin/impersonate'),
+      headers: _h(),
+      body: jsonEncode({'username': username}),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return (
+      token: (m['token'] ?? '').toString(),
+      user: _user(m['user'] as Map<String, dynamic>),
+      expiresAt: DateTime.tryParse((m['expiresAt'] ?? '').toString()) ??
+          DateTime.now().add(const Duration(minutes: 15)),
+    );
+  }
+
+  @override
   Future<AuthUser> restoreSession(String token) async {
     final res = await _client.get(_u('/auth/me'), headers: _h(token));
     if (res.statusCode != 200) _throw(res.body, res.statusCode);

@@ -859,6 +859,65 @@ Router eventRouter(Db db, Config cfg) {
     }
   });
 
+  r.put('/events/<id>/crew/<username>', (Request req, String id, String username) async {
+    try {
+      final actor = await me(req);
+      if (actor['role'] != 'superadmin') {
+        throw const _Http(403, 'Hanya Super Admin yang dapat mengelola partisipan.');
+      }
+      final b = await readJson(req);
+      final role = ((b['role'] ?? '') as String).trim();
+      final note = ((b['note'] ?? '') as String).trim();
+      if (note.length > 80) throw const _Http(422, 'Keterangan maksimal 80 karakter.');
+      final updated = await db.pool.runTx((tx) async {
+        final roleRs = await tx.execute(Sql.named(
+          'SELECT label, requires_note FROM event_crew_roles WHERE code=@c',
+        ), parameters: {'c': role});
+        if (roleRs.isEmpty) throw const _Http(422, 'Bagian crew tidak dikenal.');
+        final rm = roleRs.first.toColumnMap();
+        if ((rm['requires_note'] as bool) && note.isEmpty) {
+          throw _Http(422, 'Keterangan wajib untuk ${rm['label']}.');
+        }
+        final rs = await tx.execute(Sql.named('''
+          UPDATE event_crew SET role=@r, note=@n
+          WHERE event_id=@i::uuid AND LOWER(username)=@u RETURNING *
+        '''), parameters: {
+          'i': id,
+          'u': username.toLowerCase(),
+          'r': role,
+          'n': note,
+        });
+        if (rs.isEmpty) throw const _Http(404, 'Partisipan tidak ditemukan.');
+        return rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+      });
+      final thr = await db.pool.runTx(thresholds);
+      return json(await db.pool.runTx((tx) => itemOf(tx, updated, actor, thr)));
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
+  });
+
+  r.delete('/events/<id>/crew/<username>', (Request req, String id, String username) async {
+    try {
+      final actor = await me(req);
+      if (actor['role'] != 'superadmin') {
+        throw const _Http(403, 'Hanya Super Admin yang dapat menghapus partisipan.');
+      }
+      await db.pool.runTx((tx) async {
+        final del = await tx.execute(Sql.named('''
+          DELETE FROM event_crew
+          WHERE event_id=@i::uuid AND LOWER(username)=@u
+        '''), parameters: {'i': id, 'u': username.toLowerCase()});
+        if (del.affectedRows == 0) {
+          throw const _Http(404, 'Partisipan tidak ditemukan.');
+        }
+      });
+      return json({'ok': true});
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
+  });
+
   r.post('/events/<id>/join', (Request req, String id) async {
     try {
       final u = await me(req);

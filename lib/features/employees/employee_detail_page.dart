@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../app_routes.dart';
 import '../../core/app_scope.dart';
+import '../../core/impersonation.dart';
 import '../../core/push_notifications.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -80,6 +82,30 @@ class _EmployeeDetailPageState extends State<EmployeeDetailPage> {
         .pushNamed<bool>(ShellRoutes.employeeForm, arguments: _employee);
     if (saved == true && mounted) {
       showAppSnackBar(context, 'Data karyawan diperbarui.');
+    }
+  }
+
+  Future<void> _impersonate() async {
+    final e = _employee;
+    if (_isBusy) return;
+    setState(() => _isBusy = true);
+    try {
+      final result = await startImpersonation(
+        AppScope.of(context),
+        SessionScope.userOf(context),
+        username: e.username,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pushReplacementNamed(
+        AppRoutes.home,
+        arguments: AuthSession(token: result.token, user: result.user),
+      );
+    } on AppException catch (err) {
+      if (mounted) showAppSnackBar(context, err.message);
+    } catch (_) {
+      if (mounted) showAppSnackBar(context, 'Gagal membuka akun karyawan.');
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
@@ -266,6 +292,12 @@ class _EmployeeDetailPageState extends State<EmployeeDetailPage> {
               onPressed: _isBusy ? null : _edit,
               icon: const Icon(Icons.edit_outlined, size: 18),
               label: const Text('Ubah'),
+            ),
+          if (me.role == UserRole.superadmin && !isSelf)
+            TextButton.icon(
+              onPressed: _isBusy ? null : _impersonate,
+              icon: const Icon(Icons.visibility_outlined, size: 18),
+              label: const Text('Lihat sebagai'),
             ),
           if (me.role == UserRole.superadmin && !isSelf)
             IconButton(

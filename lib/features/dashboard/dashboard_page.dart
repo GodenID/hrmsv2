@@ -10,6 +10,7 @@ import '../../core/widgets/role_badge.dart';
 import '../../data/auth_repository.dart';
 import '../announcements/widgets/announcement_carousel.dart';
 import 'widgets/attendance_panel.dart';
+import 'widgets/kpi_coming_soon_card.dart';
 import 'widgets/summary_section.dart';
 
 /// Beranda (semua role):
@@ -51,6 +52,8 @@ class DashboardPage extends StatelessWidget {
           ),
           SizedBox(height: isWide ? 40 : 32),
           AnnouncementCarousel(user: user, repository: deps.announcements),
+          SizedBox(height: isWide ? 28 : 20),
+          const KpiComingSoonCard(),
         ],
       ),
     );

@@ -14,9 +14,16 @@ String issueJwt({
   required String username,
   required String role,
   required String jti,
+  bool impersonated = false,
+  String? impersonator,
 }) {
+  final payload = <String, dynamic>{'role': role, 'username': username};
+  if (impersonated) {
+    payload['impersonated'] = true;
+    if (impersonator != null) payload['impersonator'] = impersonator;
+  }
   final jwt = JWT(
-    {'role': role, 'username': username},
+    payload,
     subject: userId,
     jwtId: jti,
   );
@@ -24,6 +31,8 @@ String issueJwt({
   // baris `sessions` di DB, yang dicabut hanya saat logout/reset/admin.
   return jwt.sign(SecretKey(secret));
 }
+
+bool isImpersonation(JWT jwt) => jwt.payload?['impersonated'] == true;
 
 JWT? verifyJwt(String token, String secret) {
   try {

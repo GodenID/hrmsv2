@@ -118,6 +118,22 @@ abstract class EventRepository {
   });
 
   Future<EventItem> leaveEvent(AuthUser user, {required String id});
+
+  /// Super Admin mengubah bagian/catatan partisipan event.
+  Future<EventItem> updateCrew(
+    AuthUser actor, {
+    required String eventId,
+    required String username,
+    required String role,
+    required String note,
+  });
+
+  /// Super Admin menghapus partisipan event.
+  Future<EventItem> removeCrew(
+    AuthUser actor, {
+    required String eventId,
+    required String username,
+  });
 }
 
 /// Bagian di dalam tim event. Daftar awalnya tetap, lalu Super Admin dapat

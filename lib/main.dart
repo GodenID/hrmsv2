@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app.dart';
 import 'core/app_info.dart';
+import 'core/impersonation.dart';
 import 'core/app_scope.dart';
 import 'core/push_notifications.dart';
 import 'core/session_storage.dart';
@@ -26,6 +27,7 @@ Future<void> main() async {
     sessionStorage: SharedPrefsSessionStorage(),
   );
   await AppInfo.load();
+  await loadImpersonation(dependencies.sessionStorage);
   runApp(PrasastiConnectApp(dependencies: dependencies));
   // APK hasil update tidak perlu menumpuk di penyimpanan pengguna.
   unawaited(

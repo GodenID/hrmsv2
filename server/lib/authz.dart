@@ -16,6 +16,12 @@ Future<Map<String, dynamic>?> authedUser(
   if (!h.toLowerCase().startsWith('bearer ')) return null;
   final jwt = verifyJwt(h.substring(7).trim(), cfg.jwtSecret);
   if (jwt == null || jwt.jwtId == null || jwt.subject == null) return null;
+  if (isImpersonation(jwt) &&
+      req.method != 'GET' &&
+      req.method != 'HEAD' &&
+      req.method != 'OPTIONS') {
+    return null;
+  }
   return db.pool.runTx((tx) async {
     final s = await tx.execute(
       Sql.named('SELECT revoked_at, expires_at FROM sessions WHERE jti=@j::uuid'),

@@ -11,7 +11,7 @@ import '../../core/widgets/form_widgets.dart';
 import '../../core/widgets/initials_avatar.dart';
 import '../../core/widgets/page_scaffold.dart';
 import '../../core/widgets/panel.dart';
-import '../../data/app_exception.dart';
+import '../../data/auth_repository.dart';
 import '../../data/event_repository.dart';
 import '../shell/shell_routes.dart';
 import 'event_presentation.dart';
@@ -37,8 +37,12 @@ class _EventDetailPageState extends State<EventDetailPage> {
   bool _isLeaving = false;
   bool _isDeleting = false;
   bool _isSavingEntity = false;
+  bool _isManagingCrew = false;
 
-  bool get _busy => _isLeaving || _isDeleting || _isSavingEntity;
+  bool get _busy =>
+      _isLeaving || _isDeleting || _isSavingEntity || _isManagingCrew;
+
+  void _toast(String message) => showAppSnackBar(context, message);
 
   @override
   void didChangeDependencies() {
@@ -151,6 +155,113 @@ class _EventDetailPageState extends State<EventDetailPage> {
         setState(() => _isDeleting = false);
         showAppSnackBar(context, 'Gagal menghapus event. Coba lagi.');
       }
+    }
+  }
+
+  Future<void> _editCrew(CrewMember member) async {
+    CrewRole role = member.role;
+    final noteController = TextEditingController(text: member.note);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Ubah partisipan'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(member.fullName, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<CrewRole>(
+                initialValue: role,
+                items: [
+                  for (final r in _event.crewRoles)
+                    DropdownMenuItem(value: r, child: Text(r.label)),
+                  if (!_event.crewRoles.contains(member.role))
+                    DropdownMenuItem(value: member.role, child: Text(member.role.label)),
+                ],
+                onChanged: (r) => setState(() => role = r ?? role),
+                decoration: const InputDecoration(labelText: 'Bagian'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteController,
+                maxLength: 80,
+                decoration: const InputDecoration(labelText: 'Keterangan'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _isManagingCrew = true);
+    try {
+      final updated = await _repo.updateCrew(
+        SessionScope.userOf(context),
+        eventId: _event.id,
+        username: member.username,
+        role: role.code,
+        note: noteController.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() => _event = updated);
+      _toast('Partisipan diperbarui.');
+    } on AppException catch (e) {
+      if (mounted) _toast(e.message);
+    } catch (_) {
+      if (mounted) _toast('Gagal memperbarui partisipan.');
+    } finally {
+      if (mounted) setState(() => _isManagingCrew = false);
+    }
+  }
+
+  Future<void> _removeCrew(CrewMember member) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Hapus partisipan?'),
+        content: Text('${member.fullName} akan dikeluarkan dari event ini.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: context.danger),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _isManagingCrew = true);
+    try {
+      final updated = await _repo.removeCrew(
+        SessionScope.userOf(context),
+        eventId: _event.id,
+        username: member.username,
+      );
+      if (!mounted) return;
+      setState(() => _event = updated);
+      _toast('Partisipan dihapus.');
+    } on AppException catch (e) {
+      if (mounted) _toast(e.message);
+    } catch (_) {
+      if (mounted) _toast('Gagal menghapus partisipan.');
+    } finally {
+      if (mounted) setState(() => _isManagingCrew = false);
     }
   }
 
@@ -441,6 +552,9 @@ class _EventDetailPageState extends State<EventDetailPage> {
                 crew: e.crew,
                 roles: e.crewRoles,
                 myUsername: user.username,
+                canManage: user.role == UserRole.superadmin,
+                onEdit: _editCrew,
+                onRemove: _removeCrew,
               ),
           ],
         ),
@@ -550,12 +664,18 @@ class _CrewList extends StatelessWidget {
     required this.crew,
     required this.roles,
     required this.myUsername,
+    required this.canManage,
+    required this.onEdit,
+    required this.onRemove,
   });
 
   final EventItem event;
   final List<CrewMember> crew;
   final List<CrewRole> roles;
   final String myUsername;
+  final bool canManage;
+  final ValueChanged<CrewMember> onEdit;
+  final ValueChanged<CrewMember> onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -646,6 +766,18 @@ class _CrewList extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (canManage)
+                        PopupMenuButton<String>(
+                          tooltip: 'Kelola partisipan',
+                          onSelected: (value) {
+                            if (value == 'edit') onEdit(m);
+                            if (value == 'remove') onRemove(m);
+                          },
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(value: 'edit', child: Text('Ubah bagian')),
+                            PopupMenuItem(value: 'remove', child: Text('Hapus partisipan')),
+                          ],
+                        ),
                     ],
                   ),
                 ),

@@ -291,6 +291,12 @@ Router authRouter(Db db, Config cfg) {
     if (!h.toLowerCase().startsWith('bearer ')) return null;
     final jwt = verifyJwt(h.substring(7).trim(), cfg.jwtSecret);
     if (jwt == null) return null;
+    if (isImpersonation(jwt) &&
+        req.method != 'GET' &&
+        req.method != 'HEAD' &&
+        req.method != 'OPTIONS') {
+      return null;
+    }
     final jti = jwt.jwtId;
     final sub = jwt.subject;
     if (jti == null || sub == null) return null;
@@ -326,6 +332,63 @@ Router authRouter(Db db, Config cfg) {
       ));
     }
     return json({'ok': true});
+  });
+
+  r.post('/admin/impersonate', (Request req) async {
+    try {
+      final actor = await authed(req);
+      if (actor == null) {
+        return json({'message': 'Sesi berakhir. Silakan masuk kembali.'}, status: 401);
+      }
+      if (actor['role'] != 'superadmin') {
+        return json({'message': 'Hanya Super Admin.'}, status: 403);
+      }
+      final b = await readJson(req);
+      final username = ((b['username'] ?? '') as String).trim().toLowerCase();
+      if (username.isEmpty) {
+        return json({'message': 'Username wajib diisi.'}, status: 422);
+      }
+      final rows = await db.pool.runTx((tx) => tx.execute(Sql.named(
+            'SELECT * FROM users WHERE LOWER(username)=@u',
+          ), parameters: {'u': username}));
+      if (rows.isEmpty) {
+        return json({'message': 'Karyawan tidak ditemukan.'}, status: 404);
+      }
+      final target = rows.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+      if (target['role'] == 'superadmin') {
+        return json({'message': 'Super Admin lain tidak bisa dilihat.'}, status: 403);
+      }
+      if (target['active'] != true) {
+        return json({'message': 'Akun tersebut tidak aktif.'}, status: 403);
+      }
+      final jti = newJti();
+      final expires = DateTime.now().toUtc().add(const Duration(minutes: 15));
+      await db.pool.runTx((tx) => tx.execute(Sql.named('''
+        INSERT INTO sessions(jti, user_id, expires_at, impersonated_by)
+        VALUES(@j::uuid, @u::uuid, @e, @by)
+      '''), parameters: {
+        'j': jti,
+        'u': (target['id'] as Object).toString(),
+        'e': expires.toIso8601String(),
+        'by': (actor['username'] as String).toLowerCase(),
+      }));
+      final token = issueJwt(
+        secret: cfg.jwtSecret,
+        userId: (target['id'] as Object).toString(),
+        username: target['username'] as String,
+        role: target['role'] as String,
+        jti: jti,
+        impersonated: true,
+        impersonator: (actor['username'] as String).toLowerCase(),
+      );
+      return json({
+        'token': token,
+        'user': userJson(target),
+        'expiresAt': expires.toIso8601String(),
+      });
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
   });
 
   r.post('/auth/logout-others', (Request req) async {
