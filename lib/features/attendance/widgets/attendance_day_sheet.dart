@@ -53,7 +53,7 @@ class _DaySheet extends StatelessWidget {
     final chip = attendanceChipFor(day);
     final correction = day.correction;
     final outOfArea = day.outOfArea;
-    final overtime = day.overtime;
+    final overtimes = day.overtimes;
     final leave = day.leave;
     final canCorrect = day.canRequestCorrection(now);
     final showClock =
@@ -218,32 +218,37 @@ class _DaySheet extends StatelessWidget {
                 ),
               ],
             ],
-            if (overtime != null) ...[
+            if (overtimes.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.md),
               const Divider(),
               const SizedBox(height: AppSpacing.md),
-              SectionLabel(
-                'Lembur',
-                trailing: StatusChip(
-                  label: overtime.status.label,
-                  tone: requestTone(overtime.status),
+              SectionLabel('Lembur (${overtimes.length})'),
+              for (final o in overtimes) ...[
+                if (o != overtimes.first) const SizedBox(height: AppSpacing.md),
+                SectionLabel(
+                  o.slot.label,
+                  trailing: StatusChip(
+                    label: o.status.label,
+                    tone: requestTone(o.status),
+                  ),
                 ),
-              ),
-              InfoRow(
-                label: 'Jam',
-                value:
-                    '${overtime.timeRangeLabel} (${overtime.durationLabel})',
-              ),
-              InfoRow(label: 'Keterangan', value: overtime.reason),
-              InfoRow(
-                label: 'Diajukan',
-                value: DateFormatId.shortDateTime(overtime.submittedAt),
-              ),
-              if (overtime.reviewerNote != null)
                 InfoRow(
-                  label: 'Catatan ${overtime.reviewedBy ?? 'Atasan'}',
-                  value: overtime.reviewerNote!,
+                  label: 'Jam',
+                  value: o.slot == OvertimeSlot.sunday
+                      ? o.timeRangeLabel
+                      : '${o.timeRangeLabel} (${o.durationLabel})',
                 ),
+                InfoRow(label: 'Keterangan', value: o.reason),
+                InfoRow(
+                  label: 'Diajukan',
+                  value: DateFormatId.shortDateTime(o.submittedAt),
+                ),
+                if (o.reviewerNote != null)
+                  InfoRow(
+                    label: 'Catatan ${o.reviewedBy ?? 'Atasan'}',
+                    value: o.reviewerNote!,
+                  ),
+              ],
             ],
             const SizedBox(height: AppSpacing.xl),
             if (correction?.status == RequestStatus.pending)

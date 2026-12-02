@@ -865,10 +865,30 @@ Router eventRouter(Db db, Config cfg) {
       if (actor['role'] != 'superadmin') {
         throw const _Http(403, 'Hanya Super Admin yang dapat mengelola partisipan.');
       }
+      final eventRow = await db.pool.runTx((tx) => tx.execute(
+          Sql.named('SELECT * FROM events WHERE id=@i::uuid'),
+          parameters: {'i': id}));
+      if (eventRow.isEmpty) {
+        throw const _Http(404, 'Event tidak ditemukan.');
+      }
+      final ev = eventRow.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
       final b = await readJson(req);
       final role = ((b['role'] ?? '') as String).trim();
       final note = ((b['note'] ?? '') as String).trim();
       if (note.length > 80) throw const _Http(422, 'Keterangan maksimal 80 karakter.');
+      final firstDay = dateOnly(ev['start_date'] as DateTime);
+      final lastDay = dateOnly(ev['end_date'] as DateTime);
+      final picked = <DateTime>{};
+      for (final value in ((b['dates'] as List?) ?? const <Object>[])) {
+        final parsed = DateTime.tryParse(value.toString());
+        if (parsed == null) throw const _Http(422, 'Tanggal kehadiran tidak valid.');
+        final day = dateOnly(parsed);
+        if (day.isBefore(firstDay) || day.isAfter(lastDay)) {
+          throw const _Http(422, 'Tanggal kehadiran harus berada dalam rentang event.');
+        }
+        picked.add(day);
+      }
+      final chosenDates = picked.toList()..sort();
       await db.pool.runTx((tx) async {
         final roleRs = await tx.execute(Sql.named(
           'SELECT label, requires_note FROM event_crew_roles WHERE code=@c',
@@ -888,14 +908,21 @@ Router eventRouter(Db db, Config cfg) {
           'n': note,
         });
         if (rs.isEmpty) throw const _Http(404, 'Partisipan tidak ditemukan.');
-        return rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+        await tx.execute(Sql.named('''
+          DELETE FROM event_crew_dates
+          WHERE event_id=@i::uuid AND username=@u
+        '''), parameters: {'i': id, 'u': username.toLowerCase()});
+        for (final d in chosenDates) {
+          await tx.execute(Sql.named('''
+            INSERT INTO event_crew_dates(event_id, username, date)
+            VALUES(@i::uuid, @u, @d)
+          '''), parameters: {
+            'i': id,
+            'u': username.toLowerCase(),
+            'd': d.toIso8601String().substring(0, 10),
+          });
+        }
       });
-      final eventRow = await db.pool.runTx((tx) => tx.execute(
-          Sql.named('SELECT * FROM events WHERE id=@i::uuid'),
-          parameters: {'i': id}));
-      if (eventRow.isEmpty) {
-        throw const _Http(404, 'Event tidak ditemukan.');
-      }
       final thr = await db.pool.runTx(thresholds);
       return json(await db.pool.runTx((tx) => itemOf(
           tx,

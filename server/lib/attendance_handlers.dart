@@ -838,16 +838,18 @@ Router attendanceRouter(Db db, Config cfg) {
       '''), parameters: {
         'me': actor['username'],
       }));
-      final items = <Map<String, dynamic>>[];
+      final pending = <Map<String, dynamic>>[];
+      final done = <Map<String, dynamic>>[];
       for (final row in rows) {
         final m = row.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
         if (!canManageRole(actor['role'] as String, (m['urel'] ?? 'staff') as String)) continue;
-        items.add({
+        final item = {
           'employee': {'username': m['username'], 'fullName': m['full_name']},
           'correction': correctionJson(m),
-        });
+        };
+        (m['status'] == 'pending' ? pending : done).add(item);
       }
-      return json({'queue': items});
+      return json({'queue': [...pending, ...done.reversed]});
     } on _Http catch (h) {
       return json({'message': h.message}, status: h.status);
     }
@@ -1071,7 +1073,8 @@ Router attendanceRouter(Db db, Config cfg) {
         FROM out_of_area_requests o JOIN users u ON u.id=o.user_id
         WHERE o.status<>'cancelled' ORDER BY o.submitted_at
       ''')));
-      final items = <Map<String, dynamic>>[];
+      final pending = <Map<String, dynamic>>[];
+      final done = <Map<String, dynamic>>[];
       for (final row in rows) {
         final m = row.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
         final isSelf =
@@ -1081,12 +1084,13 @@ Router attendanceRouter(Db db, Config cfg) {
         if (!canManageRole(actor['role'] as String, (m['urel'] ?? 'staff') as String)) {
           continue;
         }
-        items.add({
+        final item = {
           'employee': {'username': m['username'], 'fullName': m['full_name']},
           'request': ooaJson(m),
-        });
+        };
+        (m['status'] == 'pending' ? pending : done).add(item);
       }
-      return json({'queue': items});
+      return json({'queue': [...pending, ...done.reversed]});
     } on _Http catch (h) {
       return json({'message': h.message}, status: h.status);
     }

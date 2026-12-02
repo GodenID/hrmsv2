@@ -126,6 +126,9 @@ abstract class EventRepository {
     required String username,
     required String role,
     required String note,
+
+    /// Kosong = semua hari event.
+    List<DateTime> dates = const [],
   });
 
   /// Super Admin menghapus partisipan event.

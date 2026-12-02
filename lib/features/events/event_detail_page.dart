@@ -161,6 +161,10 @@ class _EventDetailPageState extends State<EventDetailPage> {
   Future<void> _editCrew(CrewMember member) async {
     CrewRole role = member.role;
     final noteController = TextEditingController(text: member.note);
+    final days = eventDays(_event);
+    final selectedDays = <DateTime>{
+      if (member.dates.isEmpty) ...days else ...member.dates,
+    };
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -189,6 +193,32 @@ class _EventDetailPageState extends State<EventDetailPage> {
                 maxLength: 80,
                 decoration: const InputDecoration(labelText: 'Keterangan'),
               ),
+              if (days.length > 1) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Hari yang diikuti',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final d in days)
+                      FilterChip(
+                        label: Text(DateFormatId.shortDate(d)),
+                        selected: selectedDays.contains(d),
+                        onSelected: (checked) => setState(() {
+                          if (checked) {
+                            selectedDays.add(d);
+                          } else {
+                            selectedDays.remove(d);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
           actions: [
@@ -213,6 +243,7 @@ class _EventDetailPageState extends State<EventDetailPage> {
         username: member.username,
         role: role.code,
         note: noteController.text.trim(),
+        dates: selectedDays.toList()..sort(),
       );
       if (!mounted) return;
       setState(() => _event = updated);
