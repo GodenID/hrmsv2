@@ -2,6 +2,13 @@
 DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 bool isWeekend(DateTime d) => d.weekday == 6 || d.weekday == 7;
 
+int calendarDaysBetween(DateTime s, DateTime e) {
+  final first = dateOnly(s);
+  final last = dateOnly(e);
+  if (last.isBefore(first)) return 0;
+  return last.difference(first).inDays + 1;
+}
+
 int workingDaysBetween(DateTime s, DateTime e) {
   var day = dateOnly(s);
   final last = dateOnly(e);

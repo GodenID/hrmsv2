@@ -63,7 +63,7 @@ class _LeaveFormPageState extends State<LeaveFormPage> {
 
   int get _workingDays => _start == null || _end == null
       ? 0
-      : WorkCalendar.workingDaysBetween(_start!, _end!);
+      : WorkCalendar.calendarDaysBetween(_start!, _end!);
 
   bool get _needsAttachment =>
       LeaveRules.attachmentRequired(_type, _workingDays);
@@ -314,7 +314,7 @@ class _LeaveFormPageState extends State<LeaveFormPage> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Otomatis $_workingDays hari kerja, '
+                        'Otomatis $_workingDays hari, '
                         '${DateFormatId.dateRange(_start!, _end!)}. '
                         'Berlaku sejak hari ini setelah disetujui. '
                         'Tidak memotong kuota cuti tahunan.',
@@ -382,13 +382,9 @@ class _LeaveFormPageState extends State<LeaveFormPage> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  _workingDays == 0
-                      ? 'Akhir pekan  ·  tidak memotong kuota  ·  '
-                          '${DateFormatId.dayShort(_start!)} – '
-                          '${DateFormatId.dayShort(_end!)}'
-                      : '$_workingDays hari kerja  ·  '
-                          '${DateFormatId.dayShort(_start!)} – '
-                          '${DateFormatId.dayShort(_end!)}',
+                  '$_workingDays hari  ·  '
+                      '${DateFormatId.dayShort(_start!)} – '
+                      '${DateFormatId.dayShort(_end!)}',
                   style: textTheme.bodySmall?.copyWith(
                     color: context.inkSecondary,
                   ),

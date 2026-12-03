@@ -70,4 +70,13 @@ abstract final class WorkCalendar {
     }
     return count;
   }
+
+  /// Jumlah hari kalender dari [start] s.d. [end], inklusif.
+  /// Dipakai cuti pribadi: Sabtu/Minggu ikut memotong kuota.
+  static int calendarDaysBetween(DateTime start, DateTime end) {
+    final first = dateOnly(start);
+    final last = dateOnly(end);
+    if (last.isBefore(first)) return 0;
+    return last.difference(first).inDays + 1;
+  }
 }

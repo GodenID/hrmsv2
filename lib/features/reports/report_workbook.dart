@@ -389,7 +389,7 @@ ReportSheetData eventCrewSheet(
         e.name,
         DateFormatId.dateRange(e.startDate, e.endDate),
         m.fullName,
-        m.role.label,
+        m.effectiveRoles.map((r) => r.label).join(', '),
         m.note.isEmpty ? '—' : m.note,
         days.length,
         days.map((d) => DateFormatId.shortDate(d)).join(', '),

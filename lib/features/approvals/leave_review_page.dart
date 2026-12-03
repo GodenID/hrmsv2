@@ -38,7 +38,7 @@ class _LeaveReviewPageState extends State<LeaveReviewPage> {
       subject:
           '${r.type.label} ${widget.item.employee.fullName}, '
           '${DateFormatId.dateRange(r.start, r.end)} '
-          '(${r.workingDays} hari kerja).',
+          '(${r.workingDays} hari).',
     );
     if (note == null || !mounted) return;
 
@@ -96,7 +96,7 @@ class _LeaveReviewPageState extends State<LeaveReviewPage> {
               employeeName: item.employee.fullName,
               title: r.type.label,
               subtitle:
-                  '${r.workingDays} hari kerja  ·  '
+                  '${r.workingDays} hari  ·  '
                   '${DateFormatId.dateRange(r.start, r.end)}',
               status: r.status,
             ),
@@ -113,7 +113,7 @@ class _LeaveReviewPageState extends State<LeaveReviewPage> {
                   InfoRow(label: 'Tanggal', value: dates),
                   InfoRow(
                     label: 'Jumlah',
-                    value: '${r.workingDays} hari kerja',
+                    value: '${r.workingDays} hari',
                   ),
                   InfoRow(label: 'Alasan', value: r.reason),
                   if (r.type == LeaveType.sick)

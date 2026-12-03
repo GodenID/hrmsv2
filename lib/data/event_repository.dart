@@ -127,6 +127,9 @@ abstract class EventRepository {
     required String role,
     required String note,
 
+    /// Kosong = hanya [role].
+    List<String> roles = const [],
+
     /// Kosong = semua hari event.
     List<DateTime> dates = const [],
   });
@@ -280,17 +283,23 @@ class CrewMember {
     required this.role,
     required this.note,
     required this.joinedAt,
+    this.roles = const [],
     this.dates = const [],
   });
 
   final String username;
   final String fullName;
   final CrewRole role;
+
+  /// Semua bagian yang dipegang. Kosong = hanya [role].
+  final List<CrewRole> roles;
   final String note;
   final DateTime joinedAt;
 
   /// Hari yang diikuti. Kosong = semua hari event (data lama).
   final List<DateTime> dates;
+
+  List<CrewRole> get effectiveRoles => roles.isEmpty ? [role] : roles;
 }
 
 /// Kategori event (Employee Gathering, Family Gathering, dsb.) yang

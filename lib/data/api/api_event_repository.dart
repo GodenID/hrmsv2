@@ -72,16 +72,28 @@ class ApiEventRepository implements EventRepository {
 
   CrewMember _member(Map<String, dynamic> m, Map<String, CrewRole> roles) {
     final code = (m['role'] ?? '').toString();
+    final primary = roles[code] ??
+        CrewRole(
+          id: '',
+          code: code,
+          label: code,
+          noteHint: 'Tambahkan keterangan bila perlu',
+        );
+    final linked = <CrewRole>[
+      for (final value in (m['roles'] as List? ?? const []))
+        roles[value.toString()] ??
+            CrewRole(
+              id: '',
+              code: value.toString(),
+              label: value.toString(),
+              noteHint: 'Tambahkan keterangan bila perlu',
+            ),
+    ];
     return CrewMember(
       username: (m['username'] ?? '').toString(),
       fullName: (m['fullName'] ?? '').toString(),
-      role: roles[code] ??
-          CrewRole(
-            id: '',
-            code: code,
-            label: code,
-            noteHint: 'Tambahkan keterangan bila perlu',
-          ),
+      role: primary,
+      roles: linked.isEmpty ? [primary] : linked,
       note: (m['note'] ?? '').toString(),
       joinedAt: apiDateTime(m['joinedAt']),
       dates: [
@@ -481,6 +493,7 @@ class ApiEventRepository implements EventRepository {
     required String username,
     required String role,
     required String note,
+    List<String> roles = const [],
     List<DateTime> dates = const [],
   }) async {
     final res = await _client.put(
@@ -488,6 +501,7 @@ class ApiEventRepository implements EventRepository {
       headers: await _h(),
       body: jsonEncode({
         'role': role,
+        'roles': roles.isEmpty ? [role] : roles,
         'note': note,
         'dates': [for (final d in dates) d.toIso8601String().substring(0, 10)],
       }),

@@ -131,7 +131,7 @@ class _LeaveDetailPageState extends State<LeaveDetailPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${r.workingDays} hari kerja  ·  '
+                        '${r.workingDays} hari  ·  '
                         '${DateFormatId.dateRange(r.start, r.end)}',
                         style: textTheme.bodyMedium?.copyWith(
                           color: context.inkSecondary,
@@ -152,7 +152,7 @@ class _LeaveDetailPageState extends State<LeaveDetailPage> {
                   InfoRow(label: 'Tanggal', value: dates),
                   InfoRow(
                     label: 'Jumlah',
-                    value: '${r.workingDays} hari kerja',
+                    value: '${r.workingDays} hari',
                   ),
                   InfoRow(label: 'Alasan', value: r.reason),
                   if (r.type == LeaveType.sick)

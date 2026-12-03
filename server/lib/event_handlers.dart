@@ -177,6 +177,17 @@ Router eventRouter(Db db, Config cfg) {
       SELECT username, full_name, role, note, joined_at FROM event_crew
       WHERE event_id=@i::uuid ORDER BY role, full_name
     '''), parameters: {'i': (e['id'] as Object).toString()});
+    final roleLinkRs = await tx.execute(Sql.named('''
+      SELECT username, code FROM event_crew_role_links
+      WHERE event_id=@i::uuid ORDER BY username, code
+    '''), parameters: {'i': (e['id'] as Object).toString()});
+    final roleCodesByUser = <String, List<String>>{};
+    for (final row in roleLinkRs) {
+      final m = row.toColumnMap();
+      roleCodesByUser
+          .putIfAbsent((m['username'] as Object).toString(), () => [])
+          .add((m['code'] as Object).toString());
+    }
     final dateRs = await tx.execute(Sql.named('''
       SELECT username, date FROM event_crew_dates
       WHERE event_id=@i::uuid ORDER BY username, date
@@ -244,6 +255,8 @@ Router eventRouter(Db db, Config cfg) {
             'role': row.toColumnMap()['role'],
             'note': row.toColumnMap()['note'],
             'joinedAt': isoUtc(row.toColumnMap()['joined_at'] as DateTime),
+            'roles': roleCodesByUser[(row.toColumnMap()['username'] as Object).toString()] ??
+                const <String>[],
             'dates': datesByUser[(row.toColumnMap()['username'] as Object).toString()] ??
                 const <String>[],
           }
@@ -873,7 +886,15 @@ Router eventRouter(Db db, Config cfg) {
       }
       final ev = eventRow.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
       final b = await readJson(req);
-      final role = ((b['role'] ?? '') as String).trim();
+      final rawRoles = (b['roles'] as List?) ?? <Object>[b['role'] ?? ''];
+      final roles = <String>{
+        for (final value in rawRoles)
+          ((value ?? '') as String).trim(),
+      }..remove('');
+      if (roles.isEmpty) {
+        throw const _Http(422, 'Pilih minimal satu bagian.');
+      }
+      final role = roles.first;
       final note = ((b['note'] ?? '') as String).trim();
       if (note.length > 80) throw const _Http(422, 'Keterangan maksimal 80 karakter.');
       final firstDay = dateOnly(ev['start_date'] as DateTime);
@@ -890,13 +911,15 @@ Router eventRouter(Db db, Config cfg) {
       }
       final chosenDates = picked.toList()..sort();
       await db.pool.runTx((tx) async {
-        final roleRs = await tx.execute(Sql.named(
-          'SELECT label, requires_note FROM event_crew_roles WHERE code=@c',
-        ), parameters: {'c': role});
-        if (roleRs.isEmpty) throw const _Http(422, 'Bagian crew tidak dikenal.');
-        final rm = roleRs.first.toColumnMap();
-        if ((rm['requires_note'] as bool) && note.isEmpty) {
-          throw _Http(422, 'Keterangan wajib untuk ${rm['label']}.');
+        for (final code in roles) {
+          final roleRs = await tx.execute(Sql.named(
+            'SELECT label, requires_note FROM event_crew_roles WHERE code=@c',
+          ), parameters: {'c': code});
+          if (roleRs.isEmpty) throw _Http(422, 'Bagian crew "$code" tidak dikenal.');
+          final rm = roleRs.first.toColumnMap();
+          if ((rm['requires_note'] as bool) && note.isEmpty) {
+            throw _Http(422, 'Keterangan wajib untuk ${rm['label']}.');
+          }
         }
         final rs = await tx.execute(Sql.named('''
           UPDATE event_crew SET role=@r, note=@n
@@ -908,6 +931,20 @@ Router eventRouter(Db db, Config cfg) {
           'n': note,
         });
         if (rs.isEmpty) throw const _Http(404, 'Partisipan tidak ditemukan.');
+        await tx.execute(Sql.named('''
+          DELETE FROM event_crew_role_links
+          WHERE event_id=@i::uuid AND username=@u
+        '''), parameters: {'i': id, 'u': username.toLowerCase()});
+        for (final code in roles) {
+          await tx.execute(Sql.named('''
+            INSERT INTO event_crew_role_links(event_id, username, code)
+            VALUES(@i::uuid, @u, @c)
+          '''), parameters: {
+            'i': id,
+            'u': username.toLowerCase(),
+            'c': code,
+          });
+        }
         await tx.execute(Sql.named('''
           DELETE FROM event_crew_dates
           WHERE event_id=@i::uuid AND username=@u
@@ -1003,6 +1040,10 @@ Router eventRouter(Db db, Config cfg) {
           'r': role,
           'n': note,
         });
+        await tx.execute(Sql.named('''
+          INSERT INTO event_crew_role_links(event_id, username, code)
+          VALUES(@i::uuid, @u, @r) ON CONFLICT (event_id, username, code) DO NOTHING
+        '''), parameters: {'i': id, 'u': u['username'], 'r': role});
         await tx.execute(Sql.named('''
           DELETE FROM event_crew_dates WHERE event_id=@i::uuid AND username=@u
         '''), parameters: {'i': id, 'u': u['username']});

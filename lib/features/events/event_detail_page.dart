@@ -16,6 +16,9 @@ import '../../data/event_repository.dart';
 import '../shell/shell_routes.dart';
 import 'event_presentation.dart';
 
+String crewRoleLabels(CrewMember member) =>
+    member.effectiveRoles.map((r) => r.label).join(', ');
+
 /// Detail event + tim (siapa saja & bagian apa).
 class EventDetailPage extends StatefulWidget {
   const EventDetailPage({super.key, required this.initial});
@@ -159,7 +162,7 @@ class _EventDetailPageState extends State<EventDetailPage> {
   }
 
   Future<void> _editCrew(CrewMember member) async {
-    CrewRole role = member.role;
+    final selectedRoles = <CrewRole>{...member.effectiveRoles};
     final noteController = TextEditingController(text: member.note);
     final days = eventDays(_event);
     final selectedDays = <DateTime>{
@@ -176,16 +179,28 @@ class _EventDetailPageState extends State<EventDetailPage> {
             children: [
               Text(member.fullName, style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 12),
-              DropdownButtonFormField<CrewRole>(
-                initialValue: role,
-                items: [
+              Text(
+                'Bagian (bisa lebih dari satu)',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
                   for (final r in _event.crewRoles)
-                    DropdownMenuItem(value: r, child: Text(r.label)),
-                  if (!_event.crewRoles.contains(member.role))
-                    DropdownMenuItem(value: member.role, child: Text(member.role.label)),
+                    FilterChip(
+                      label: Text(r.label),
+                      selected: selectedRoles.contains(r),
+                      onSelected: (checked) => setState(() {
+                        if (checked) {
+                          selectedRoles.add(r);
+                        } else {
+                          selectedRoles.remove(r);
+                        }
+                      }),
+                    ),
                 ],
-                onChanged: (r) => setState(() => role = r ?? role),
-                decoration: const InputDecoration(labelText: 'Bagian'),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -235,13 +250,19 @@ class _EventDetailPageState extends State<EventDetailPage> {
       ),
     );
     if (ok != true || !mounted) return;
+    if (selectedRoles.isEmpty) {
+      _toast('Pilih minimal satu bagian.');
+      return;
+    }
+    final codes = selectedRoles.map((r) => r.code).toList();
     setState(() => _isManagingCrew = true);
     try {
       final updated = await _repo.updateCrew(
         SessionScope.userOf(context),
         eventId: _event.id,
         username: member.username,
-        role: role.code,
+        role: codes.first,
+        roles: codes,
         note: noteController.text.trim(),
         dates: selectedDays.toList()..sort(),
       );
@@ -653,7 +674,7 @@ class _MyMembership extends StatelessWidget {
                     text: 'Anda terdaftar sebagai ',
                     children: [
                       TextSpan(
-                        text: m.role.label,
+                        text: crewRoleLabels(m),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       if (m.note.isNotEmpty) TextSpan(text: ' · ${m.note}'),
@@ -714,7 +735,9 @@ class _CrewList extends StatelessWidget {
     // Bagian yang dihapus tetap ditampilkan bila masih ada anggotanya.
     final ordered = <CrewRole>[...roles];
     for (final m in crew) {
-      if (!ordered.contains(m.role)) ordered.add(m.role);
+      for (final r in m.effectiveRoles) {
+        if (!ordered.contains(r)) ordered.add(r);
+      }
     }
     final groups = [
       for (final role in ordered)
@@ -722,7 +745,7 @@ class _CrewList extends StatelessWidget {
           role,
           [
             for (final m in crew)
-              if (m.role == role) m,
+              if (m.effectiveRoles.contains(role)) m,
           ],
         ),
     ].where((g) => g.$2.isNotEmpty).toList();
@@ -778,8 +801,8 @@ class _CrewList extends StatelessWidget {
                             ),
                             Text(
                               m.note.isEmpty
-                                  ? m.role.label
-                                  : '${m.role.label} · ${m.note}',
+                                  ? crewRoleLabels(m)
+                                  : '${crewRoleLabels(m)} · ${m.note}',
                               style: textTheme.bodySmall?.copyWith(
                                 fontSize: 12.5,
                               ),

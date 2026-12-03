@@ -106,7 +106,7 @@ class _DaySheet extends StatelessWidget {
                 label: 'Periode',
                 value:
                     '${DateFormatId.dateRange(leave.start, leave.end)} · '
-                    '${leave.workingDays} hari kerja',
+                    '${leave.workingDays} hari',
               ),
               InfoRow(label: 'Alasan', value: leave.reason),
               InfoRow(
