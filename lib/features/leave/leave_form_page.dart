@@ -178,9 +178,7 @@ class _LeaveFormPageState extends State<LeaveFormPage> {
     if (_start == null) startError = 'Pilih tanggal mulai';
     if (_end == null) endError = 'Pilih tanggal selesai';
     if (_start != null && _end != null) {
-      if (_workingDays == 0) {
-        error = 'Rentang tanggal hanya berisi akhir pekan.';
-      } else if (_type.usesQuota &&
+      if (_type.usesQuota &&
           _balance != null &&
           _workingDays > _balance!.available) {
         error =
@@ -385,14 +383,14 @@ class _LeaveFormPageState extends State<LeaveFormPage> {
                 liveRegion: true,
                 child: Text(
                   _workingDays == 0
-                      ? 'Rentang ini hanya berisi akhir pekan.'
+                      ? 'Akhir pekan  ·  tidak memotong kuota  ·  '
+                          '${DateFormatId.dayShort(_start!)} – '
+                          '${DateFormatId.dayShort(_end!)}'
                       : '$_workingDays hari kerja  ·  '
-                            '${DateFormatId.dayShort(_start!)} – '
-                            '${DateFormatId.dayShort(_end!)}',
+                          '${DateFormatId.dayShort(_start!)} – '
+                          '${DateFormatId.dayShort(_end!)}',
                   style: textTheme.bodySmall?.copyWith(
-                    color: _workingDays == 0
-                        ? context.danger
-                        : context.inkSecondary,
+                    color: context.inkSecondary,
                   ),
                 ),
               ),

@@ -252,10 +252,9 @@ Router leaveRouter(Db db, Config cfg) {
       if (ee.isAfter(today.add(const Duration(days: 180)))) {
         throw const _Http(422, 'Pengajuan paling jauh 180 hari ke depan.');
       }
+      // Cuti pada Sabtu/Minggu tetap bisa diajukan. Hari libur tidak
+      // dihitung sebagai hari kerja, jadi tidak memotong kuota cuti.
       final days = workingDaysBetween(ss, ee);
-      if (days == 0) {
-        throw const _Http(422, 'Rentang tanggal hanya berisi hari libur akhir pekan.');
-      }
       var attName = ((b['attachmentName'] ?? '') as String).trim();
       final attSize = (b['attachmentSize'] as num?)?.toInt();
       if (attName.length > 120) attName = attName.substring(0, 120);
