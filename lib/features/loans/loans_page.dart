@@ -88,6 +88,19 @@ class _LoansPageState extends State<LoansPage> {
     if (created == true) _load();
   }
 
+  Future<void> _markPaid(LoanItem item, LoanInstallment ins, bool paid) async {
+    try {
+      final deps = AppScope.of(context);
+      final user = SessionScope.userOf(context);
+      await deps.loans.markInstallmentPaid(actor: user, loanId: item.id, installmentNo: ins.no, paid: paid);
+      if (!mounted) return;
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
+  }
+
   Future<void> _decide(LoanItem item, String status) async {
     String note = '';
     if (status == 'rejected') {
@@ -167,6 +180,8 @@ class _LoansPageState extends State<LoansPage> {
                         ]),
                       ),
                       const SizedBox(height: 16),
+                      _buildDeductionSummary(context),
+                      const SizedBox(height: 16),
                       _buildAdminFilters(context),
                       const SizedBox(height: 12),
                       _buildAdminList(context),
@@ -231,8 +246,65 @@ class _LoansPageState extends State<LoansPage> {
     return Column(
       children: [
         for (final item in _items)
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: _LoanCard(item: item, isAdmin: false, onApprove: () {}, onReject: () {})),
+          Padding(padding: const EdgeInsets.only(bottom: 12), child: _LoanCard(item: item, isAdmin: false, onApprove: () {}, onReject: () {}, onMarkPaid: null)),
       ],
+    );
+  }
+
+  Widget _buildDeductionSummary(BuildContext context) {
+    final now = DateTime.now();
+    final thisMonth = DateTime(now.year, now.month);
+    final nextMonth = DateTime(now.month == 12 ? now.year + 1 : now.year, now.month == 12 ? 1 : now.month + 1);
+
+    List<({LoanItem loan, LoanInstallment ins})> dueFor(DateTime month) {
+      final out = <({LoanItem loan, LoanInstallment ins})>[];
+      for (final loan in _items.where((l) => l.isApproved)) {
+        for (final ins in loan.installments) {
+          if (ins.isPaid) continue;
+          if (ins.dueDate.year == month.year && ins.dueDate.month == month.month) {
+            out.add((loan: loan, ins: ins));
+          }
+        }
+      }
+      out.sort((a, b) => a.loan.fullName.compareTo(b.loan.fullName));
+      return out;
+    }
+
+    final thisDue = dueFor(thisMonth);
+    final nextDue = dueFor(nextMonth);
+
+    Widget block(String title, List<({LoanItem loan, LoanInstallment ins})> list) {
+      final total = list.fold<int>(0, (s, e) => s + e.ins.amount);
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+          Text(_rupiah(total), style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: context.accentText)),
+        ]),
+        const SizedBox(height: 8),
+        if (list.isEmpty)
+          Text('Tidak ada potongan.', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.inkSecondary))
+        else
+          for (final e in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(children: [
+                Expanded(child: Text('${e.loan.fullName} (ke-${e.ins.no}/${e.loan.installmentCount})', style: Theme.of(context).textTheme.bodySmall)),
+                Text(_rupiah(e.ins.amount), style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+              ]),
+            ),
+      ]);
+    }
+
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Ringkasan Potongan Gaji', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text('Cek siapa yang dipotong tanggal 28 agar tidak terlewat saat gajian.', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.inkSecondary)),
+        const SizedBox(height: 14),
+        block('Bulan ini (${DateFormatId.monthName(thisMonth.month)} ${thisMonth.year})', thisDue),
+        const Divider(height: 20),
+        block('Bulan depan (${DateFormatId.monthName(nextMonth.month)} ${nextMonth.year})', nextDue),
+      ]),
     );
   }
 
@@ -263,7 +335,13 @@ class _LoansPageState extends State<LoansPage> {
         for (final item in filtered)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: _LoanCard(item: item, isAdmin: true, onApprove: () => _decide(item, 'approved'), onReject: () => _decide(item, 'rejected')),
+            child: _LoanCard(
+              item: item,
+              isAdmin: true,
+              onApprove: () => _decide(item, 'approved'),
+              onReject: () => _decide(item, 'rejected'),
+              onMarkPaid: (ins, paid) => _markPaid(item, ins, paid),
+            ),
           ),
       ],
     );
@@ -324,11 +402,12 @@ class _RupiahInputFormatter extends TextInputFormatter {
 }
 
 class _LoanCard extends StatelessWidget {
-  const _LoanCard({required this.item, required this.isAdmin, required this.onApprove, required this.onReject});
+  const _LoanCard({required this.item, required this.isAdmin, required this.onApprove, required this.onReject, required this.onMarkPaid});
   final LoanItem item;
   final bool isAdmin;
   final VoidCallback onApprove;
   final VoidCallback onReject;
+  final void Function(LoanInstallment ins, bool paid)? onMarkPaid;
 
   Color _statusColor(BuildContext context) {
     switch (item.status) {
@@ -352,10 +431,19 @@ class _LoanCard extends StatelessWidget {
     }
   }
 
+  LoanInstallment? _nextUnpaid() {
+    for (final ins in item.installments) {
+      if (!ins.isPaid) return ins;
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final color = _statusColor(context);
+    final next = _nextUnpaid();
+    final paidCount = item.installments.where((e) => e.isPaid).length;
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -390,21 +478,56 @@ class _LoanCard extends StatelessWidget {
         const SizedBox(height: 6),
         Text('Potong gaji: ${item.installmentCount}x • setiap tanggal ${item.deductionDay}',
             style: textTheme.bodySmall?.copyWith(color: context.inkSecondary)),
+        if (item.isApproved && next != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: context.warningSubtle, borderRadius: BorderRadius.circular(10)),
+            child: Text(
+              'Potong berikutnya: ${DateFormatId.dayMonthYear(next.dueDate)} • ${_rupiah(next.amount)} (ke-${next.no} dari ${item.installmentCount})',
+              style: textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+        if (item.isApproved && next == null) ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: context.success.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10)),
+            child: Text('Semua cicilan sudah dipotong/lunas.', style: textTheme.bodySmall?.copyWith(color: context.success, fontWeight: FontWeight.w700)),
+          ),
+        ],
         const SizedBox(height: 10),
         Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
             tilePadding: EdgeInsets.zero,
             childrenPadding: EdgeInsets.zero,
-            title: Text('Skema potong gaji', style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+            title: Text('Skema potong gaji ($paidCount/${item.installmentCount} lunas)', style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
             children: [
               for (final ins in item.installments)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(children: [
-                    SizedBox(width: 56, child: Text('Ke-${ins.no}', style: textTheme.bodySmall)),
+                    if (isAdmin && onMarkPaid != null)
+                      SizedBox(
+                        width: 32,
+                        child: Checkbox(
+                          value: ins.isPaid,
+                          onChanged: (v) => onMarkPaid!(ins, v == true),
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    SizedBox(width: 44, child: Text('Ke-${ins.no}', style: textTheme.bodySmall)),
                     Expanded(child: Text(DateFormatId.dayMonthYear(ins.dueDate), style: textTheme.bodySmall)),
                     Text(_rupiah(ins.amount), style: textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                    if (ins.isPaid) ...[
+                      const SizedBox(width: 6),
+                      Icon(Icons.check_circle, size: 16, color: context.success),
+                    ],
                   ]),
                 ),
               const Divider(height: 16),
@@ -427,7 +550,6 @@ class _LoanCard extends StatelessWidget {
     );
   }
 }
-
 class _CreateLoanSheet extends StatefulWidget {
   const _CreateLoanSheet();
   @override
@@ -654,3 +776,4 @@ class _CreateLoanSheetState extends State<_CreateLoanSheet> {
     );
   }
 }
+

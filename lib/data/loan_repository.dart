@@ -14,10 +14,13 @@ class LoanSettings {
 }
 
 class LoanInstallment {
-  const LoanInstallment({required this.no, required this.dueDate, required this.amount});
+  const LoanInstallment({required this.no, required this.dueDate, required this.amount, this.paidAt, this.paidBy});
   final int no;
   final DateTime dueDate;
   final int amount;
+  final DateTime? paidAt;
+  final String? paidBy;
+  bool get isPaid => paidAt != null;
 }
 
 class LoanItem {
@@ -76,6 +79,12 @@ abstract class LoanRepository {
     required String id,
     required String status,
     String? note,
+  });
+  Future<LoanItem> markInstallmentPaid({
+    required AuthUser actor,
+    required String loanId,
+    required int installmentNo,
+    required bool paid,
   });
 }
 
@@ -144,6 +153,8 @@ class ApiLoanRepository implements LoanRepository {
                 no: (x['no'] as num?)?.toInt() ?? 0,
                 dueDate: DateTime.tryParse((x['dueDate'] ?? '').toString()) ?? DateTime.now(),
                 amount: (x['amount'] as num?)?.toInt() ?? 0,
+                paidAt: apiDateTimeOpt(x['paidAt']),
+                paidBy: x['paidBy']?.toString(),
               );
             }(),
         ],
@@ -217,6 +228,22 @@ class ApiLoanRepository implements LoanRepository {
       Uri.parse('$_base/loans/$id/status'),
       headers: await _h(),
       body: jsonEncode({'status': status, 'note': note ?? ''}),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _item(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<LoanItem> markInstallmentPaid({
+    required AuthUser actor,
+    required String loanId,
+    required int installmentNo,
+    required bool paid,
+  }) async {
+    final res = await _client.put(
+      Uri.parse('$_base/loans/$loanId/installments/$installmentNo/paid'),
+      headers: await _h(),
+      body: jsonEncode({'paid': paid}),
     );
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
     return _item(jsonDecode(res.body) as Map<String, dynamic>);

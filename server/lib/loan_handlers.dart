@@ -81,6 +81,8 @@ Map<String, dynamic> _loanJson(Map<String, dynamic> r, List<Map<String, dynamic>
           'no': (i['installment_no'] as num).toInt(),
           'dueDate': (i['due_date'] as DateTime).toIso8601String().substring(0, 10),
           'amount': (i['amount'] as num).toInt(),
+          'paidAt': isoUtcOpt(i['paid_at'] as DateTime?),
+          'paidBy': i['paid_by'],
         }
     ],
   };
@@ -99,7 +101,7 @@ Router loanRouter(Db db, Config cfg) {
 
   Future<List<Map<String, dynamic>>> _installments(TxSession tx, String loanId) async {
     final rs = await tx.execute(Sql.named('''
-      SELECT installment_no, due_date, amount
+      SELECT installment_no, due_date, amount, paid_at, paid_by
       FROM loan_installments
       WHERE loan_id = @id::uuid
       ORDER BY installment_no ASC
@@ -293,6 +295,34 @@ Router loanRouter(Db db, Config cfg) {
         final inst = await _installments(tx, id);
         return _loanJson(loan!, inst);
       });
+      return json(out);
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.put('/loans/<id>/installments/<no>/paid', (Request req, String id, String no) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      final paid = body['paid'] == true;
+      final installmentNo = int.tryParse(no) ?? 0;
+      if (installmentNo <= 0) return json({'error': 'Nomor cicilan tidak valid.'}, status: 400);
+      final out = await db.pool.runTx((tx) async {
+        final rs = await tx.execute(Sql.named('''
+          UPDATE loan_installments
+          SET paid_at = CASE WHEN @paid THEN now() ELSE NULL END,
+              paid_by = CASE WHEN @paid THEN @by ELSE NULL END
+          WHERE loan_id = @id::uuid AND installment_no = @no
+          RETURNING loan_id
+        '''), parameters: {'id': id, 'no': installmentNo, 'paid': paid, 'by': u['username']});
+        if (rs.isEmpty) return null;
+        final loan = await _loanById(tx, id);
+        final inst = await _installments(tx, id);
+        return _loanJson(loan!, inst);
+      });
+      if (out == null) return json({'error': 'Cicilan tidak ditemukan.'}, status: 404);
       return json(out);
     } on _Http catch (e) {
       return json({'error': e.message}, status: e.status);
