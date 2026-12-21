@@ -8,6 +8,7 @@ import 'authz.dart';
 import 'config.dart';
 import 'dates.dart';
 import 'db.dart';
+import 'notify.dart';
 
 Response json(Object body, {int status = 200}) => Response(
       status,
@@ -32,10 +33,8 @@ class _Http implements Exception {
 bool _isSuperAdmin(Map<String, dynamic> u) => u['role'] == 'superadmin';
 
 DateTime _nextDeductionDate(DateTime from, int deductionDay) {
-  // Cari tanggal 28 berikutnya (atau bulan ini jika masih >= hari ini).
   var year = from.year;
   var month = from.month;
-  // mulai dari bulan ini
   var candidate = DateTime(year, month, deductionDay);
   final today = DateTime(from.year, from.month, from.day);
   if (candidate.isBefore(today)) {
@@ -56,7 +55,6 @@ DateTime _addMonths(DateTime base, int addMonths, int day) {
     month -= 12;
     year += 1;
   }
-  // aman karena day 28
   return DateTime(year, month, day);
 }
 
@@ -214,10 +212,10 @@ Router loanRouter(Db db, Config cfg) {
       final installmentCount = (body['installmentCount'] is num)
           ? (body['installmentCount'] as num).toInt()
           : int.tryParse('${body['installmentCount'] ?? ''}') ?? 0;
-      if (amount <= 0) return json({'error': 'Nominal pinjaman wajib diisi.'}, status: 400);
+      if (amount < 50000) return json({'error': 'Nominal pinjaman minimal Rp 50.000.'}, status: 400);
       if (amount > 1000000) return json({'error': 'Nominal pinjaman maksimal Rp 1.000.000.'}, status: 400);
       if (installmentCount <= 0) return json({'error': 'Jumlah kali potong wajib diisi.'}, status: 400);
-      if (installmentCount > 24) return json({'error': 'Jumlah kali potong maksimal 24 kali.'}, status: 400);
+      if (installmentCount > 12) return json({'error': 'Jumlah kali potong maksimal 12 kali.'}, status: 400);
       if (reason.isEmpty) return json({'error': 'Alasan peminjaman wajib diisi.'}, status: 400);
       if (reason.length > 500) return json({'error': 'Alasan maksimal 500 karakter.'}, status: 400);
 
@@ -227,6 +225,29 @@ Router loanRouter(Db db, Config cfg) {
       final firstDue = _nextDeductionDate(now, 28);
 
       final out = await db.pool.runTx((tx) async {
+        // Cegah pengajuan ganda.
+        final dup = await tx.execute(Sql.named('''
+          SELECT l.id, l.status,
+                 COALESCE((SELECT MAX(due_date) FROM loan_installments li WHERE li.loan_id = l.id), CURRENT_DATE) AS last_due
+          FROM loans l
+          WHERE l.username = @u AND l.status IN ('pending', 'approved')
+          ORDER BY l.created_at DESC
+          LIMIT 5
+        '''), parameters: {'u': u['username']});
+        for (final row in dup) {
+          final m = row.toColumnMap();
+          final st = (m['status'] ?? '').toString();
+          if (st == 'pending') {
+            throw const _Http(400, 'Anda masih memiliki pengajuan peminjaman yang menunggu persetujuan.');
+          }
+          final lastDue = m['last_due'] as DateTime;
+          final today = DateTime(now.year, now.month, now.day);
+          final last = DateTime(lastDue.year, lastDue.month, lastDue.day);
+          if (!last.isBefore(today)) {
+            throw const _Http(400, 'Anda masih memiliki peminjaman aktif yang belum lunas.');
+          }
+        }
+
         final inserted = await tx.execute(Sql.named('''
           INSERT INTO loans(username, amount, reason, installment_count, installment_amount, deduction_day, status)
           VALUES (@u, @a, @r, @c, @ia, 28, 'pending')
@@ -236,7 +257,7 @@ Router loanRouter(Db db, Config cfg) {
           'a': amount,
           'r': reason,
           'c': installmentCount,
-          'ia': base + (remainder > 0 ? 1 : 0), // nominal cicilan utama (informasi)
+          'ia': base + (remainder > 0 ? 1 : 0),
         });
         final id = inserted.first[0].toString();
         for (var i = 0; i < installmentCount; i++) {
@@ -251,6 +272,23 @@ Router loanRouter(Db db, Config cfg) {
             VALUES (@id::uuid, @no, @due::date, @amt)
           '''), parameters: {'id': id, 'no': i + 1, 'due': due.toIso8601String().substring(0, 10), 'amt': amt});
         }
+
+        // Notifikasi ke superadmin.
+        final admins = await tx.execute(Sql.named(
+          "SELECT username FROM users WHERE role='superadmin' AND active=true"));
+        final uname = (u['username'] ?? '').toString();
+        final fullName = (u['full_name'] ?? uname).toString();
+        for (final a in admins) {
+          final adminUsername = (a.toColumnMap()['username'] ?? '').toString();
+          if (adminUsername.isEmpty) continue;
+          await notifyTx(tx, adminUsername,
+              kind: 'loan',
+              title: 'Pengajuan peminjaman baru',
+              body: '$fullName mengajukan peminjaman Rp $amount ($installmentCountx potong).',
+              refType: 'loan',
+              refId: id);
+        }
+
         final loan = await _loanById(tx, id);
         final inst = await _installments(tx, id);
         return _loanJson(loan!, inst);
@@ -280,9 +318,22 @@ Router loanRouter(Db db, Config cfg) {
               approved_at = now(),
               updated_at = now()
           WHERE id = @id::uuid AND status = 'pending'
-          RETURNING id
+          RETURNING id, username, amount
         '''), parameters: {'id': id, 's': status, 'n': note, 'by': u['username']});
         if (rs.isEmpty) return null;
+        final row = rs.first.toColumnMap();
+        final owner = (row['username'] ?? '').toString();
+        final amount = (row['amount'] as num?)?.toInt() ?? 0;
+        final title = status == 'approved' ? 'Peminjaman disetujui' : 'Peminjaman ditolak';
+        final bodyMsg = status == 'approved'
+            ? 'Pengajuan peminjaman Rp $amount disetujui.'
+            : 'Pengajuan peminjaman Rp $amount ditolak.${note.isNotEmpty ? ' Catatan: $note' : ''}';
+        await notifyTx(tx, owner,
+            kind: 'loan',
+            title: title,
+            body: bodyMsg,
+            refType: 'loan',
+            refId: id);
         final loan = await _loanById(tx, id);
         final inst = await _installments(tx, id);
         return _loanJson(loan!, inst);
