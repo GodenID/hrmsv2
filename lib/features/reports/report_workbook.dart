@@ -664,3 +664,100 @@ ReportSheetData eventRecapSheet(
     ],
   );
 }
+
+ReportSheetData correctionSheet(
+  List<CorrectionReviewItem> items, {
+  DateTime? start,
+  DateTime? end,
+}) {
+  final filtered = [
+    for (final i in items)
+      if (_inPeriodDate(i.correction.date, start, end)) i,
+  ]..sort((a, b) => b.correction.submittedAt.compareTo(a.correction.submittedAt));
+  return ReportSheetData(
+    title: 'Koreksi Absensi',
+    header: const [
+      'Nama',
+      'Username',
+      'Tanggal',
+      'Jam masuk (diajukan)',
+      'Jam pulang (diajukan)',
+      'Jam masuk (tercatat)',
+      'Jam pulang (tercatat)',
+      'Alasan/Catatan',
+      'Status',
+      'Diajukan',
+      'Diproses oleh',
+      'Catatan reviewer',
+    ],
+    rows: [
+      for (final i in filtered)
+        [
+          i.employee.fullName,
+          i.employee.username,
+          DateFormatId.dayMonthYear(i.correction.date),
+          DateFormatId.time(i.correction.clockIn),
+          DateFormatId.time(i.correction.clockOut),
+          i.recordedClockIn == null ? '-' : DateFormatId.time(i.recordedClockIn!),
+          i.recordedClockOut == null ? '-' : DateFormatId.time(i.recordedClockOut!),
+          i.correction.reason,
+          i.correction.status.label,
+          _dateTime(i.correction.submittedAt),
+          i.correction.reviewedBy ?? '-',
+          i.correction.reviewerNote ?? '-',
+        ],
+    ],
+  );
+}
+
+ReportSheetData outOfAreaSheet(
+  List<OutOfAreaReviewItem> items, {
+  DateTime? start,
+  DateTime? end,
+}) {
+  final filtered = [
+    for (final i in items)
+      if (_inPeriodDate(i.request.date, start, end)) i,
+  ]..sort((a, b) => b.request.submittedAt.compareTo(a.request.submittedAt));
+  return ReportSheetData(
+    title: 'Absen Luar Area',
+    header: const [
+      'Nama',
+      'Username',
+      'Tanggal',
+      'Jenis',
+      'Jam diminta',
+      'Lokasi terdekat',
+      'Jarak (m)',
+      'Alasan/Catatan',
+      'Status',
+      'Diajukan',
+      'Diproses oleh',
+      'Catatan reviewer',
+    ],
+    rows: [
+      for (final i in filtered)
+        [
+          i.employee.fullName,
+          i.employee.username,
+          DateFormatId.dayMonthYear(i.request.date),
+          i.request.kind.label,
+          DateFormatId.time(i.request.requestedAt),
+          i.request.nearestLocationName,
+          i.request.distanceMeters.round(),
+          i.request.reason,
+          i.request.status.label,
+          _dateTime(i.request.submittedAt),
+          i.request.reviewedBy ?? '-',
+          i.request.reviewerNote ?? '-',
+        ],
+    ],
+  );
+}
+
+bool _inPeriodDate(DateTime date, DateTime? start, DateTime? end) {
+  final d = DateTime(date.year, date.month, date.day);
+  if (start != null && d.isBefore(DateTime(start.year, start.month, start.day))) return false;
+  if (end != null && d.isAfter(DateTime(end.year, end.month, end.day))) return false;
+  return true;
+}
