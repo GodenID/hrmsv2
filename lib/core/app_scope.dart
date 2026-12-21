@@ -16,6 +16,7 @@ import '../data/attendance_repository.dart';
 import '../data/auth_repository.dart';
 import '../data/employee_repository.dart';
 import '../data/event_repository.dart';
+import '../data/job_desk_repository.dart';
 import '../data/leave_repository.dart';
 import '../data/master_data.dart';
 import '../data/notification_repository.dart';
@@ -40,6 +41,7 @@ class AppDependencies {
     required this.master,
     required this.notifications,
     required this.warnings,
+    required this.jobDesks,
     required this.updater,
     required this.sessionStorage,
     this.platform = const PlatformServices(),
@@ -75,6 +77,7 @@ class AppDependencies {
         sessionStorage: store,
       ),
       warnings: ApiWarningRepository(baseUrl: baseUrl, sessionStorage: store),
+      jobDesks: ApiJobDeskRepository(baseUrl: baseUrl, sessionStorage: store),
       updater: AppUpdater(baseUrl: baseUrl),
       sessionStorage: store,
       platform: platform,
@@ -92,6 +95,7 @@ class AppDependencies {
   final MasterDataRepository master;
   final NotificationRepository notifications;
   final WarningRepository warnings;
+  final JobDeskRepository jobDesks;
   final AppUpdater updater;
   final SessionStorage sessionStorage;
   final PlatformServices platform;

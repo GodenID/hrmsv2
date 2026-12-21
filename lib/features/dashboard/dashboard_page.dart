@@ -11,12 +11,12 @@ import '../../data/auth_repository.dart';
 import '../announcements/widgets/announcement_carousel.dart';
 import 'widgets/attendance_panel.dart';
 import 'widgets/kpi_coming_soon_card.dart';
-import 'widgets/summary_section.dart';
 
 /// Beranda (semua role):
 /// 1. Sapaan + nama + role
 /// 2. Absensi hari ini (clock in / clock out)
 /// 3. Pengumuman — slider; detail mencatat siapa yang sudah melihat
+/// 4. KPI / Job Desk
 class DashboardPage extends StatelessWidget {
   const DashboardPage({super.key});
 
@@ -44,13 +44,6 @@ class DashboardPage extends StatelessWidget {
           SizedBox(height: isWide ? 28 : 20),
           AttendancePanel(user: user, repository: deps.attendance),
           SizedBox(height: isWide ? 28 : 20),
-          SummarySection(
-            user: user,
-            attendance: deps.attendance,
-            leave: deps.leave,
-            events: deps.events,
-          ),
-          SizedBox(height: isWide ? 40 : 32),
           AnnouncementCarousel(user: user, repository: deps.announcements),
           SizedBox(height: isWide ? 28 : 20),
           const KpiComingSoonCard(),
