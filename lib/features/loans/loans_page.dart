@@ -92,10 +92,35 @@ class _LoansPageState extends State<LoansPage> {
   }
 
   Future<void> _decide(LoanItem item, String status) async {
+    String note = '';
+    if (status == 'rejected') {
+      final controller = TextEditingController();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Tolak peminjaman'),
+          content: TextField(
+            controller: controller,
+            decoration: const InputDecoration(
+              labelText: 'Catatan untuk karyawan',
+              hintText: 'Contoh: Nominal terlalu besar',
+              border: OutlineInputBorder(),
+            ),
+            maxLines: 3,
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Tolak')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      note = controller.text.trim();
+    }
     try {
       final deps = AppScope.of(context);
       final user = SessionScope.userOf(context);
-      await deps.loans.decide(actor: user, id: item.id, status: status);
+      await deps.loans.decide(actor: user, id: item.id, status: status, note: note);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(status == 'approved' ? 'Peminjaman disetujui.' : 'Peminjaman ditolak.')),
@@ -222,6 +247,25 @@ String _rupiah(int value) {
   return 'Rp $buf';
 }
 
+class _RupiahInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.isEmpty) return const TextEditingValue();
+    final buf = StringBuffer();
+    for (int i = 0; i < digits.length; i++) {
+      final posFromEnd = digits.length - i;
+      buf.write(digits[i]);
+      if (posFromEnd > 1 && posFromEnd % 3 == 1) buf.write('.');
+    }
+    final formatted = buf.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
 class _LoanCard extends StatelessWidget {
   const _LoanCard({required this.item, required this.isAdmin, required this.onApprove, required this.onReject});
   final LoanItem item;
@@ -282,6 +326,10 @@ class _LoanCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text('Alasan: ${item.reason}', style: textTheme.bodyMedium),
+          if (item.note.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('Catatan admin: ${item.note}', style: textTheme.bodySmall?.copyWith(color: context.danger)),
+          ],
           const SizedBox(height: 6),
           Text('Potong gaji: ${item.installmentCount}x • ${_rupiah(item.installmentAmount)}/bulan • setiap tanggal ${item.deductionDay}',
               style: textTheme.bodySmall?.copyWith(color: context.inkSecondary)),
@@ -423,7 +471,7 @@ class _CreateLoanSheetState extends State<_CreateLoanSheet> {
             TextField(
               controller: _amount,
               keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              inputFormatters: [_RupiahInputFormatter()],
               decoration: const InputDecoration(labelText: 'Nominal pinjaman (maks. Rp 1.000.000)', border: OutlineInputBorder(), prefixText: 'Rp '),
               onChanged: (_) => setState(() {}),
               enabled: !_saving,
