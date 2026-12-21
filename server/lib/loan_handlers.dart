@@ -286,7 +286,7 @@ Router loanRouter(Db db, Config cfg) {
           await notifyTx(tx, adminUsername,
               kind: 'loan',
               title: 'Pengajuan peminjaman baru',
-              body: '$fullName mengajukan peminjaman Rp $amount ($installmentCountx potong).',
+              body: '$fullName mengajukan peminjaman Rp $amount (${installmentCount}x potong).',
               refType: 'loan',
               refId: id);
         }
