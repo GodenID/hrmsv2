@@ -16,6 +16,7 @@ import '../../core/widgets/user_avatar.dart';
 import '../../data/app_exception.dart';
 import '../../data/profile_repository.dart';
 import '../shell/shell_routes.dart';
+import '../payslip/payslip_page.dart';
 import 'photo_editor.dart';
 import 'profile_photo.dart';
 
@@ -465,6 +466,40 @@ class _ProfileBody extends StatelessWidget {
                 InfoRow(label: 'Hubungan', value: ec.relation.label),
                 InfoRow(label: 'Nomor HP', value: ec.phone),
               ],
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        Panel(
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Slip Gaji',
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Lihat slip gaji Anda. Perlu verifikasi password.',
+                      style: textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const PayslipPage()),
+                  );
+                },
+                child: const Text('Lihat slip gaji'),
+              ),
             ],
           ),
         ),

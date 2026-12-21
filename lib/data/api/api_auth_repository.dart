@@ -117,6 +117,17 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> verifyPassword({required String password}) async {
+    final token = await _sessions.readToken();
+    final res = await _client.post(
+      _u('/auth/verify-password'),
+      headers: _h(token),
+      body: jsonEncode({'password': password}),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+
+  @override
   Future<void> verifyUsername(String username) async {
     final res = await _client.post(
       _u('/auth/recovery/verify-username'),

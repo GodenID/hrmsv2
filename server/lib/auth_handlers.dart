@@ -334,6 +334,29 @@ Router authRouter(Db db, Config cfg) {
     return json({'ok': true});
   });
 
+  r.post('/auth/verify-password', (Request req) async {
+    final u = await authed(req);
+    if (u == null) {
+      return json({'message': 'Sesi berakhir. Silakan masuk kembali.'}, status: 401);
+    }
+    final b = await readJson(req);
+    final pw = ((b['password'] ?? '') as String);
+    if (pw.isEmpty) {
+      return json({'message': 'Password wajib diisi.'}, status: 400);
+    }
+    final rs = await db.pool.execute(Sql.named(
+      'SELECT password_hash FROM users WHERE id=@i::uuid',
+    ), parameters: {'i': (u['id'] as Object).toString()});
+    if (rs.isEmpty) {
+      return json({'message': 'Sesi berakhir. Silakan masuk kembali.'}, status: 401);
+    }
+    final hash = rs.first.toColumnMap()['password_hash'] as String;
+    if (!BCrypt.checkpw(pw, hash)) {
+      return json({'message': 'Password salah.'}, status: 401);
+    }
+    return json({'ok': true});
+  });
+
   r.post('/admin/impersonate', (Request req) async {
     try {
       final actor = await authed(req);

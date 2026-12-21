@@ -1,7 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 
 import '../../core/app_scope.dart';
-import '../../core/theme/app_spacing.dart';
 import '../../core/theme/theme_colors.dart';
 import '../../core/widgets/brand_loading.dart';
 import '../../core/widgets/page_scaffold.dart';
@@ -147,7 +146,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
           if (_loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
-              child: Center(child: BrandLoading(size: 36)),
+              child: Center(child: BrandPulseLogo(size: 36)),
             )
           else if (_error != null)
             Panel(
@@ -436,7 +435,7 @@ class _CreateJobDeskSheetState extends State<_CreateJobDeskSheet> {
             if (_loadingEmployees)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
-                child: Center(child: BrandLoading(size: 28)),
+                child: Center(child: BrandPulseLogo(size: 28)),
               )
             else
               DropdownButtonFormField<String>(

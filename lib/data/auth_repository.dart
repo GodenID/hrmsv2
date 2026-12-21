@@ -26,6 +26,11 @@ abstract class AuthRepository {
     required String password,
   });
 
+  /// Verifikasi password user yang sedang login (untuk gate sensitif seperti slip gaji).
+  Future<void> verifyPassword({
+    required String password,
+  });
+
   /// Memulihkan sesi dari token tersimpan. Melempar [AuthException] bila
   /// token tidak valid, kedaluwarsa (umur sesi 30 hari sejak login), atau
   /// akun sudah dinonaktifkan.
