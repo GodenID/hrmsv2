@@ -16,6 +16,10 @@ class KpiEntry {
     required this.clientName,
     required this.note,
     required this.percentValue,
+    required this.entryDate,
+    required this.targetValue,
+    required this.actualValue,
+    required this.isDone,
     required this.createdBy,
     required this.createdAt,
   });
@@ -27,6 +31,10 @@ class KpiEntry {
   final String clientName;
   final String note;
   final double? percentValue;
+  final DateTime? entryDate;
+  final double? targetValue;
+  final double? actualValue;
+  final bool isDone;
   final String createdBy;
   final DateTime createdAt;
 }
@@ -72,6 +80,11 @@ abstract class KpiRepository {
     String clientName = '',
     String note = '',
     double? percentValue,
+    String? entryDate,
+    double? targetValue,
+    double? actualValue,
+    bool isDone = false,
+    bool isTargetSet = false,
   });
   Future<void> deleteEntry({required AuthUser actor, required String id});
 }
@@ -106,6 +119,10 @@ class ApiKpiRepository implements KpiRepository {
         clientName: (m['clientName'] ?? '').toString(),
         note: (m['note'] ?? '').toString(),
         percentValue: (m['percentValue'] as num?)?.toDouble(),
+        entryDate: m['entryDate'] == null ? null : DateTime.tryParse(m['entryDate'].toString()),
+        targetValue: (m['targetValue'] as num?)?.toDouble(),
+        actualValue: (m['actualValue'] as num?)?.toDouble(),
+        isDone: m['isDone'] == true,
         createdBy: (m['createdBy'] ?? '').toString(),
         createdAt: apiDateTime(m['createdAt']),
       );
@@ -157,7 +174,7 @@ class ApiKpiRepository implements KpiRepository {
   }
 
   @override
-  Future<KpiEntry> addEntry({required AuthUser actor, required String assignmentId, required String month, String projectName = '', int amount = 0, String clientName = '', String note = '', double? percentValue}) async {
+  Future<KpiEntry> addEntry({required AuthUser actor, required String assignmentId, required String month, String projectName = '', int amount = 0, String clientName = '', String note = '', double? percentValue, String? entryDate, double? targetValue, double? actualValue, bool isDone = false, bool isTargetSet = false}) async {
     final res = await _client.post(Uri.parse('$_base/kpi/entries'), headers: await _h(), body: jsonEncode({
       'assignmentId': assignmentId,
       'month': month,
@@ -166,6 +183,11 @@ class ApiKpiRepository implements KpiRepository {
       'clientName': clientName,
       'note': note,
       'percentValue': percentValue,
+      'entryDate': entryDate,
+      'targetValue': targetValue,
+      'actualValue': actualValue,
+      'isDone': isDone,
+      'isTargetSet': isTargetSet,
     }));
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
     return _entry(jsonDecode(res.body) as Map<String, dynamic>);

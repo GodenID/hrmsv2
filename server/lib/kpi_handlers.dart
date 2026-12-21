@@ -24,7 +24,6 @@ bool _isSuperAdmin(Map<String, dynamic> u) => u['role'] == 'superadmin';
 bool _canViewTeam(Map<String, dynamic> u) => u['role'] == 'superadmin' || u['role'] == 'bod' || u['role'] == 'manager';
 
 DateTime _monthStart(String ym) {
-  // ym = YYYY-MM
   final parts = ym.split('-');
   if (parts.length != 2) {
     final now = DateTime.now();
@@ -36,6 +35,11 @@ DateTime _monthStart(String ym) {
 }
 
 String _ym(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}';
+double? _num(dynamic v) {
+  if (v == null) return null;
+  if (v is num) return v.toDouble();
+  return double.tryParse(v.toString());
+}
 
 Map<String, dynamic> _entryJson(Map<String, dynamic> r) => {
   'id': (r['id'] as Object).toString(),
@@ -45,7 +49,11 @@ Map<String, dynamic> _entryJson(Map<String, dynamic> r) => {
   'amount': (r['amount'] as num?)?.toInt() ?? 0,
   'clientName': r['client_name'] ?? '',
   'note': r['note'] ?? '',
-  'percentValue': r['percent_value'] == null ? null : double.tryParse(r['percent_value'].toString()),
+  'percentValue': _num(r['percent_value']),
+  'entryDate': r['entry_date'] == null ? null : (r['entry_date'] as DateTime).toIso8601String().substring(0, 10),
+  'targetValue': _num(r['target_value']),
+  'actualValue': _num(r['actual_value']),
+  'isDone': r['is_done'] == true,
   'createdBy': r['created_by'],
   'createdAt': isoUtc(r['created_at'] as DateTime),
 };
@@ -74,7 +82,7 @@ Router kpiRouter(Db db, Config cfg) {
       final es = await tx.execute(Sql.named('''
         SELECT * FROM kpi_entries
         WHERE assignment_id = @id::uuid AND period_month = @m::date
-        ORDER BY created_at ASC
+        ORDER BY COALESCE(entry_date, period_month) ASC, created_at ASC
       '''), parameters: {'id': aid, 'm': monthStart.toIso8601String().substring(0, 10)});
       final entries = [for (final e in es) _entryJson(e.toColumnMap().map((k, v) => MapEntry(k.toString(), v)))];
       out.add({
@@ -124,7 +132,7 @@ Router kpiRouter(Db db, Config cfg) {
       final username = (body['username'] as String? ?? '').trim();
       final title = (body['title'] as String? ?? '').trim();
       final kind = (body['kind'] as String? ?? '').trim();
-      const allowed = {'project', 'client', 'percent_admin', 'note'};
+      const allowed = {'project', 'client', 'percent_admin', 'note', 'daily_task', 'monthly_target'};
       if (username.isEmpty || title.isEmpty || !allowed.contains(kind)) {
         return json({'error': 'Data KPI tidak lengkap.'}, status: 400);
       }
@@ -173,6 +181,12 @@ Router kpiRouter(Db db, Config cfg) {
       final clientName = (body['clientName'] as String? ?? '').trim();
       final note = (body['note'] as String? ?? '').trim();
       final percentValue = body['percentValue'] == null ? null : double.tryParse('${body['percentValue']}');
+      final entryDateStr = (body['entryDate'] as String? ?? '').trim();
+      final entryDate = entryDateStr.isEmpty ? null : DateTime.tryParse(entryDateStr);
+      final targetValue = body['targetValue'] == null ? null : double.tryParse('${body['targetValue']}');
+      final actualValue = body['actualValue'] == null ? null : double.tryParse('${body['actualValue']}');
+      final isDone = body['isDone'] == true;
+      final isTargetSet = body['isTargetSet'] == true; // for monthly_target target row
 
       final out = await db.pool.runTx((tx) async {
         final asg = await tx.execute(Sql.named('SELECT * FROM kpi_assignments WHERE id=@id::uuid'), parameters: {'id': assignmentId});
@@ -185,11 +199,20 @@ Router kpiRouter(Db db, Config cfg) {
 
         if (kind == 'percent_admin') {
           if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa mengisi indikator ini.');
-          if (percentValue == null || percentValue < 0 || percentValue > 100) {
-            throw const _Http(400, 'Persentase harus 0-100.');
-          }
-          // upsert satu nilai per bulan
+          if (percentValue == null || percentValue < 0 || percentValue > 100) throw const _Http(400, 'Persentase harus 0-100.');
           await tx.execute(Sql.named('DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date'), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
+        } else if (kind == 'monthly_target') {
+          if (isTargetSet) {
+            if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa set target bulanan.');
+            if (targetValue == null || targetValue <= 0) throw const _Http(400, 'Target bulanan wajib diisi.');
+            await tx.execute(Sql.named("DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date AND note='__target__'"), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
+          } else {
+            if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+            if (actualValue == null || actualValue < 0) throw const _Http(400, 'Realisasi/progress wajib diisi.');
+          }
+        } else if (kind == 'daily_task') {
+          if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+          if (entryDate == null) throw const _Http(400, 'Tanggal wajib diisi.');
         } else {
           if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
           if (kind == 'project') {
@@ -203,8 +226,8 @@ Router kpiRouter(Db db, Config cfg) {
         }
 
         final rs = await tx.execute(Sql.named('''
-          INSERT INTO kpi_entries(assignment_id, period_month, project_name, amount, client_name, note, percent_value, created_by)
-          VALUES (@aid::uuid, @m::date, @pn, @amt, @cn, @note, @pv, @by)
+          INSERT INTO kpi_entries(assignment_id, period_month, project_name, amount, client_name, note, percent_value, created_by, entry_date, target_value, actual_value, is_done)
+          VALUES (@aid::uuid, @m::date, @pn, @amt, @cn, @note, @pv, @by, @ed::date, @tv, @av, @done)
           RETURNING *
         '''), parameters: {
           'aid': assignmentId,
@@ -212,9 +235,13 @@ Router kpiRouter(Db db, Config cfg) {
           'pn': projectName,
           'amt': amount,
           'cn': clientName,
-          'note': note,
+          'note': isTargetSet ? '__target__' : note,
           'pv': percentValue,
           'by': u['username'],
+          'ed': entryDate?.toIso8601String().substring(0, 10),
+          'tv': targetValue,
+          'av': actualValue,
+          'done': isDone,
         });
         return _entryJson(rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v)));
       });
@@ -239,8 +266,8 @@ Router kpiRouter(Db db, Config cfg) {
         final kind = (m['kind'] ?? '').toString();
         final isOwner = (u['username'] ?? '') == owner;
         final isAdmin = _isSuperAdmin(u);
-        if (kind == 'percent_admin') {
-          if (!isAdmin) throw const _Http(403, 'Akses ditolak.');
+        if (kind == 'percent_admin' || (kind == 'monthly_target' && !isOwner && isAdmin)) {
+          if (!isAdmin && !isOwner) throw const _Http(403, 'Akses ditolak.');
         } else {
           if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
         }

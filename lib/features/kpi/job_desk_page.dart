@@ -27,10 +27,6 @@ class _JobDeskPageState extends State<JobDeskPage> {
   EmployeeAccount? _selectedEmployee;
 
   bool get _isSuperAdmin => SessionScope.userOf(context).role == UserRole.superadmin;
-  bool get _canViewTeam {
-    final r = SessionScope.userOf(context).role;
-    return r == UserRole.superadmin || r == UserRole.bod || r == UserRole.manager;
-  }
 
   @override
   void initState() {
@@ -99,6 +95,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
               DropdownMenuItem(value: 'client', child: Text('Client / Area baru')),
               DropdownMenuItem(value: 'percent_admin', child: Text('Persentase (diisi admin)')),
               DropdownMenuItem(value: 'note', child: Text('Catatan bebas')),
+              DropdownMenuItem(value: 'daily_task', child: Text('Tugas Harian (target/realisasi)')),
+              DropdownMenuItem(value: 'monthly_target', child: Text('Target Bulanan (progress)')),
             ],
             onChanged: (v) => setS(() => kind = v ?? 'project'),
           ),
@@ -130,15 +128,20 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final clientName = TextEditingController();
     final note = TextEditingController();
     final percent = TextEditingController(text: a.entries.isNotEmpty && a.kind == 'percent_admin' && a.entries.first.percentValue != null ? a.entries.first.percentValue.toString() : '');
+    final targetCtrl = TextEditingController();
+    final actualCtrl = TextEditingController();
+    DateTime selectedDate = DateTime.now();
+    bool isDone = false;
+
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(
         title: Text('Tambah: ${a.title}'),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (a.kind == 'project') ...[
             TextField(controller: projectName, decoration: const InputDecoration(labelText: 'Nama project', border: OutlineInputBorder())),
             const SizedBox(height: 10),
-            TextField(controller: amount, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Nominal PO (Rp)', border: OutlineInputBorder())),
+            TextField(controller: amount, keyboardType: TextInputType.number, inputFormatters: [_RupiahInputFormatter()], decoration: const InputDecoration(labelText: 'Nominal PO (Rp)', border: OutlineInputBorder(), prefixText: 'Rp ')),
           ],
           if (a.kind == 'client')
             TextField(controller: clientName, decoration: const InputDecoration(labelText: 'Nama client / area', border: OutlineInputBorder())),
@@ -146,6 +149,34 @@ class _JobDeskPageState extends State<JobDeskPage> {
             TextField(controller: note, decoration: const InputDecoration(labelText: 'Catatan / aktivitas', border: OutlineInputBorder()), minLines: 2, maxLines: 4),
           if (a.kind == 'percent_admin')
             TextField(controller: percent, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Persentase keuntungan (%)', border: OutlineInputBorder())),
+          if (a.kind == 'daily_task') ...[
+            Row(children: [
+              Expanded(child: Text('Tanggal: ${DateFormatId.dayMonthYear(selectedDate)}')),
+              TextButton(onPressed: () async {
+                final picked = await showDatePicker(context: ctx, initialDate: selectedDate, firstDate: DateTime(2024), lastDate: DateTime(2030));
+                if (picked != null) setS(() => selectedDate = picked);
+              }, child: const Text('Pilih')),
+            ]),
+            const SizedBox(height: 8),
+            TextField(controller: note, decoration: const InputDecoration(labelText: 'Keterangan tugas (opsional)', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            TextField(controller: targetCtrl, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Target (angka, opsional)', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            TextField(controller: actualCtrl, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Realisasi (angka, opsional)', border: OutlineInputBorder())),
+            const SizedBox(height: 6),
+            CheckboxListTile(contentPadding: EdgeInsets.zero, value: isDone, onChanged: (v) => setS(() => isDone = v == true), title: const Text('Selesai')),
+          ],
+          if (a.kind == 'monthly_target') ...[
+            if (isAdmin) ...[
+              TextField(controller: targetCtrl, keyboardType: TextInputType.number, inputFormatters: [_RupiahInputFormatter()], decoration: const InputDecoration(labelText: 'Set target bulanan (Rp/angka)', border: OutlineInputBorder(), prefixText: 'Rp ')),
+              const SizedBox(height: 6),
+              const Text('Isi ini untuk set/update target bulan ini (admin).', style: TextStyle(fontSize: 12)),
+              const Divider(height: 20),
+            ],
+            TextField(controller: actualCtrl, keyboardType: TextInputType.number, inputFormatters: [_RupiahInputFormatter()], decoration: const InputDecoration(labelText: 'Tambah progress/realisasi (Rp/angka)', border: OutlineInputBorder(), prefixText: 'Rp ')),
+            const SizedBox(height: 10),
+            TextField(controller: note, decoration: const InputDecoration(labelText: 'Keterangan (opsional)', border: OutlineInputBorder())),
+          ],
           if (a.kind == 'percent_admin' && !isAdmin)
             const Padding(padding: EdgeInsets.only(top: 8), child: Text('Hanya admin yang bisa mengisi indikator ini.')),
         ])),
@@ -153,22 +184,45 @@ class _JobDeskPageState extends State<JobDeskPage> {
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
         ],
-      ),
+      )),
     );
     if (ok != true) return;
     try {
       final deps = AppScope.of(context);
       final user = SessionScope.userOf(context);
-      await deps.kpi.addEntry(
-        actor: user,
-        assignmentId: a.id,
-        month: _month,
-        projectName: projectName.text.trim(),
-        amount: int.tryParse(amount.text.trim()) ?? 0,
-        clientName: clientName.text.trim(),
-        note: note.text.trim(),
-        percentValue: a.kind == 'percent_admin' ? double.tryParse(percent.text.trim().replaceAll(',', '.')) : null,
-      );
+      final isTargetSet = a.kind == 'monthly_target' && isAdmin && targetCtrl.text.trim().isNotEmpty && actualCtrl.text.trim().isEmpty;
+      // If admin fills both target and actual for monthly_target, save target first then actual as separate? Simpler: handle two saves.
+      if (a.kind == 'monthly_target' && isAdmin && targetCtrl.text.trim().isNotEmpty) {
+        await deps.kpi.addEntry(
+          actor: user,
+          assignmentId: a.id,
+          month: _month,
+          targetValue: _parseNum(targetCtrl.text),
+          isTargetSet: true,
+          note: '__target__',
+        );
+      }
+      final hasProgress = a.kind == 'monthly_target' ? actualCtrl.text.trim().isNotEmpty : true;
+      if (hasProgress && !(a.kind == 'monthly_target' && isTargetSet && actualCtrl.text.trim().isEmpty)) {
+        if (a.kind == 'monthly_target' && actualCtrl.text.trim().isEmpty) {
+          // only target was set
+        } else {
+          await deps.kpi.addEntry(
+            actor: user,
+            assignmentId: a.id,
+            month: _month,
+            projectName: projectName.text.trim(),
+            amount: _parseInt(amount.text),
+            clientName: clientName.text.trim(),
+            note: note.text.trim(),
+            percentValue: a.kind == 'percent_admin' ? double.tryParse(percent.text.trim().replaceAll(',', '.')) : null,
+            entryDate: a.kind == 'daily_task' ? '${selectedDate.year.toString().padLeft(4,'0')}-${selectedDate.month.toString().padLeft(2,'0')}-${selectedDate.day.toString().padLeft(2,'0')}' : null,
+            targetValue: a.kind == 'daily_task' ? _parseNum(targetCtrl.text) : null,
+            actualValue: a.kind == 'daily_task' ? _parseNum(actualCtrl.text) : (a.kind == 'monthly_target' ? _parseNum(actualCtrl.text) : null),
+            isDone: isDone,
+          );
+        }
+      }
       _load();
     } catch (e) {
       if (!mounted) return;
@@ -211,11 +265,11 @@ class _JobDeskPageState extends State<JobDeskPage> {
     return '${DateFormatId.monthName(int.parse(p[1]))} ${p[0]}';
   }
 
-  String _rupiah(int v) {
-    final s = v.toString();
-    final b = StringBuffer();
-    for (int i = 0; i < s.length; i++) { final pos = s.length - i; b.write(s[i]); if (pos > 1 && pos % 3 == 1) b.write('.'); }
-    return 'Rp $b';
+  static int _parseInt(String s) => int.tryParse(s.replaceAll('.', '').replaceAll(',', '').trim()) ?? 0;
+  static double? _parseNum(String s) {
+    final t = s.replaceAll('.', '').replaceAll(',', '.').trim();
+    if (t.isEmpty) return null;
+    return double.tryParse(t);
   }
 
   @override
@@ -229,7 +283,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
           : _error != null
               ? Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(_error!, style: TextStyle(color: context.danger)), const SizedBox(height: 8), TextButton(onPressed: _load, child: const Text('Coba lagi'))]))
               : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (_isSuperAdmin) ...[
+                  if (isAdmin) ...[
                     Panel(child: DropdownButtonFormField<String>(
                       value: _selectedEmployee?.username,
                       decoration: const InputDecoration(labelText: 'Pilih karyawan', border: OutlineInputBorder()),
@@ -248,13 +302,12 @@ class _JobDeskPageState extends State<JobDeskPage> {
                     Align(alignment: Alignment.centerLeft, child: FilledButton.icon(onPressed: _selectedEmployee == null ? null : _createAssignment, icon: const Icon(Icons.add), label: const Text('Tambah Indikator KPI'))),
                   if (isAdmin) const SizedBox(height: 12),
                   if (data == null || data.assignments.isEmpty)
-                    Panel(child: Text(isAdmin ? 'Belum ada indikator KPI untuk karyawan ini. Tambahkan indikator (mis. Closing penjualan, Customer baru, % keuntungan).' : 'Belum ada indikator KPI untuk bulan ini.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.inkSecondary)))
+                    Panel(child: Text(isAdmin ? 'Belum ada indikator KPI untuk karyawan ini. Tambahkan indikator (mis. Closing penjualan, Customer baru, % keuntungan, Target harian).' : 'Belum ada indikator KPI untuk bulan ini.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.inkSecondary)))
                   else
                     for (final a in data.assignments) Padding(padding: const EdgeInsets.only(bottom: 12), child: _AssignmentCard(
                       assignment: a,
                       isAdmin: isAdmin,
                       isOwner: a.username == SessionScope.userOf(context).username,
-                      rupiah: _rupiah,
                       onAdd: () => _addEntry(a),
                       onDeleteEntry: _deleteEntry,
                       onDeleteAssignment: () => _deleteAssignment(a),
@@ -264,12 +317,37 @@ class _JobDeskPageState extends State<JobDeskPage> {
   }
 }
 
+String _rupiahNum(num v) {
+  final s = v.round().toString();
+  final b = StringBuffer();
+  for (int i = 0; i < s.length; i++) { final pos = s.length - i; b.write(s[i]); if (pos > 1 && pos % 3 == 1) b.write('.'); }
+  return 'Rp $b';
+}
+
+String _numStr(double v) {
+  if (v % 1 == 0) return v.toInt().toString();
+  return v.toStringAsFixed(2);
+}
+
+class _RupiahInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.isEmpty) return const TextEditingValue();
+    final buf = StringBuffer();
+    for (int i = 0; i < digits.length; i++) {
+      final pos = digits.length - i; buf.write(digits[i]); if (pos > 1 && pos % 3 == 1) buf.write('.');
+    }
+    final f = buf.toString();
+    return TextEditingValue(text: f, selection: TextSelection.collapsed(offset: f.length));
+  }
+}
+
 class _AssignmentCard extends StatelessWidget {
-  const _AssignmentCard({required this.assignment, required this.isAdmin, required this.isOwner, required this.rupiah, required this.onAdd, required this.onDeleteEntry, required this.onDeleteAssignment});
+  const _AssignmentCard({required this.assignment, required this.isAdmin, required this.isOwner, required this.onAdd, required this.onDeleteEntry, required this.onDeleteAssignment});
   final KpiAssignment assignment;
   final bool isAdmin;
   final bool isOwner;
-  final String Function(int) rupiah;
   final VoidCallback onAdd;
   final void Function(KpiEntry) onDeleteEntry;
   final VoidCallback onDeleteAssignment;
@@ -279,6 +357,8 @@ class _AssignmentCard extends StatelessWidget {
       case 'project': return 'Project + Nominal PO';
       case 'client': return 'Client / Area baru';
       case 'percent_admin': return 'Persentase (admin)';
+      case 'daily_task': return 'Tugas Harian (target/realisasi)';
+      case 'monthly_target': return 'Target Bulanan (progress)';
       default: return 'Catatan bebas';
     }
   }
@@ -287,7 +367,7 @@ class _AssignmentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final entries = assignment.entries;
-    final canAdd = assignment.kind == 'percent_admin' ? isAdmin : (isOwner || isAdmin);
+    final canAdd = (assignment.kind == 'percent_admin') ? isAdmin : (isOwner || isAdmin);
     return Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -303,20 +383,21 @@ class _AssignmentCard extends StatelessWidget {
       if (entries.isEmpty)
         Text('Belum ada input bulan ini.', style: textTheme.bodySmall?.copyWith(color: context.inkSecondary))
       else
-        for (final e in entries)
+        for (final e in entries.where((e) => !(assignment.kind == 'monthly_target' && e.note == '__target__')))
           Container(
             margin: const EdgeInsets.only(bottom: 6),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: context.surfaceMuted, borderRadius: BorderRadius.circular(10)),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(child: _entryLine(context, e)),
-              if (canAdd)
-                InkWell(onTap: () => onDeleteEntry(e), child: Icon(Icons.close, size: 18, color: context.inkTertiary)),
+              if (canAdd) InkWell(onTap: () => onDeleteEntry(e), child: Icon(Icons.close, size: 18, color: context.inkTertiary)),
             ]),
           ),
       const SizedBox(height: 8),
       if (canAdd)
-        OutlinedButton.icon(onPressed: onAdd, icon: const Icon(Icons.add), label: Text(assignment.kind == 'percent_admin' ? 'Isi Persentase' : 'Tambah')),
+        OutlinedButton.icon(onPressed: onAdd, icon: const Icon(Icons.add), label: Text(
+          assignment.kind == 'percent_admin' ? 'Isi Persentase' :
+          assignment.kind == 'monthly_target' ? 'Set Target / Progress' : 'Tambah')),
     ]));
   }
 
@@ -325,9 +406,9 @@ class _AssignmentCard extends StatelessWidget {
     if (assignment.kind == 'project') {
       final total = entries.fold<int>(0, (s, e) => s + e.amount);
       final avg = entries.isEmpty ? 0 : (total / entries.length).round();
-      return Wrap(spacing: 12, runSpacing: 6, children: [
-        _pill(context, 'Total closing', rupiah(total)),
-        _pill(context, 'Rata-rata', entries.isEmpty ? '-' : rupiah(avg)),
+      return Wrap(spacing: 8, runSpacing: 8, children: [
+        _pill(context, 'Total closing', _rupiahNum(total)),
+        _pill(context, 'Rata-rata', entries.isEmpty ? '-' : _rupiahNum(avg)),
         _pill(context, 'Jumlah project', '${entries.length}'),
       ]);
     }
@@ -336,7 +417,44 @@ class _AssignmentCard extends StatelessWidget {
     }
     if (assignment.kind == 'percent_admin') {
       final v = entries.isNotEmpty ? entries.first.percentValue : null;
-      return _pill(context, 'Tingkat keuntungan', v == null ? '-' : '${v.toStringAsFixed(v % 1 == 0 ? 0 : 2)}%');
+      return _pill(context, 'Tingkat keuntungan', v == null ? '-' : '${_numStr(v)}%');
+    }
+    if (assignment.kind == 'daily_task') {
+      final target = entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
+      final actual = entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+      final done = entries.where((e) => e.isDone).length;
+      final pct = target > 0 ? ((actual / target) * 100) : null;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          _pill(context, 'Target', target == 0 ? '-' : _numStr(target)),
+          _pill(context, 'Realisasi', actual == 0 && entries.isEmpty ? '-' : _numStr(actual)),
+          _pill(context, 'Pencapaian', pct == null ? '-' : '${_numStr(pct)}%'),
+          _pill(context, 'Selesai', '$done/${entries.length} hari'),
+        ]),
+        if (target > 0) ...[
+          const SizedBox(height: 8),
+          ClipRRect(borderRadius: BorderRadius.circular(999), child: LinearProgressIndicator(value: (actual / target).clamp(0, 1).toDouble(), minHeight: 8)),
+        ],
+      ]);
+    }
+    if (assignment.kind == 'monthly_target') {
+      final targetEntry = entries.where((e) => e.note == '__target__').firstOrNull;
+      final progressEntries = entries.where((e) => e.note != '__target__').toList();
+      final target = targetEntry?.targetValue ?? 0;
+      final actual = progressEntries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+      final pct = target > 0 ? ((actual / target) * 100) : 0.0;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          _pill(context, 'Target bulan ini', target == 0 ? 'Belum diset' : _rupiahNum(target)),
+          _pill(context, 'Realisasi', _rupiahNum(actual)),
+          _pill(context, 'Sisa', target <= 0 ? '-' : _rupiahNum((target - actual).clamp(0, double.infinity))),
+          _pill(context, 'Progress', target <= 0 ? '-' : '${_numStr(pct)}%'),
+        ]),
+        if (target > 0) ...[
+          const SizedBox(height: 8),
+          ClipRRect(borderRadius: BorderRadius.circular(999), child: LinearProgressIndicator(value: (actual / target).clamp(0, 1).toDouble(), minHeight: 8)),
+        ],
+      ]);
     }
     return _pill(context, 'Jumlah catatan', '${entries.length}');
   }
@@ -358,15 +476,30 @@ class _AssignmentCard extends StatelessWidget {
     if (assignment.kind == 'project') {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(e.projectName, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-        Text(rupiah(e.amount), style: t.bodySmall?.copyWith(color: context.inkSecondary)),
+        Text(_rupiahNum(e.amount), style: t.bodySmall?.copyWith(color: context.inkSecondary)),
       ]);
     }
-    if (assignment.kind == 'client') {
-      return Text(e.clientName, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600));
-    }
+    if (assignment.kind == 'client') return Text(e.clientName, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600));
     if (assignment.kind == 'percent_admin') {
       final v = e.percentValue;
-      return Text(v == null ? '-' : '${v.toStringAsFixed(v % 1 == 0 ? 0 : 2)}%', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700));
+      return Text(v == null ? '-' : '${_numStr(v)}%', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700));
+    }
+    if (assignment.kind == 'daily_task') {
+      final date = e.entryDate == null ? '' : DateFormatId.dayMonthYear(e.entryDate!);
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(date, style: t.bodySmall?.copyWith(color: context.inkSecondary))),
+          if (e.isDone) Icon(Icons.check_circle, size: 16, color: context.success),
+        ]),
+        if (e.note.isNotEmpty) Text(e.note, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+        Text('Target: ${e.targetValue == null ? '-' : _numStr(e.targetValue!)}  •  Realisasi: ${e.actualValue == null ? '-' : _numStr(e.actualValue!)}', style: t.bodySmall),
+      ]);
+    }
+    if (assignment.kind == 'monthly_target') {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Realisasi: ${e.actualValue == null ? '-' : _rupiahNum(e.actualValue!)}', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+        if (e.note.isNotEmpty && e.note != '__target__') Text(e.note, style: t.bodySmall?.copyWith(color: context.inkSecondary)),
+      ]);
     }
     return Text(e.note, style: t.bodyMedium);
   }
