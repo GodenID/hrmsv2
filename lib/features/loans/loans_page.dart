@@ -24,9 +24,16 @@ class _LoansPageState extends State<LoansPage> {
   List<LoanItem> _items = const [];
   bool _didLoad = false;
   int _userTab = 0; // 0=Ajukan, 1=Riwayat
-  String _adminFilter = 'all'; // all|pending|approved|rejected
+  String _adminFilter = 'all'; // all|pending|approved|rejected|unpaid_this_month
+  final _searchController = TextEditingController();
 
   bool get _isSuperAdmin => SessionScope.userOf(context).role == UserRole.superadmin;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -86,6 +93,32 @@ class _LoansPageState extends State<LoansPage> {
       builder: (_) => const _CreateLoanSheet(),
     );
     if (created == true) _load();
+  }
+
+  Future<void> _cancel(LoanItem item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan pengajuan?'),
+        content: const Text('Pengajuan peminjaman yang masih pending akan dibatalkan.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ya, batalkan')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final deps = AppScope.of(context);
+      final user = SessionScope.userOf(context);
+      await deps.loans.cancel(actor: user, id: item.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pengajuan dibatalkan.')));
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
   }
 
   Future<void> _markPaid(LoanItem item, LoanInstallment ins, bool paid) async {
@@ -246,7 +279,17 @@ class _LoansPageState extends State<LoansPage> {
     return Column(
       children: [
         for (final item in _items)
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: _LoanCard(item: item, isAdmin: false, onApprove: () {}, onReject: () {}, onMarkPaid: null)),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _LoanCard(
+              item: item,
+              isAdmin: false,
+              onApprove: () {},
+              onReject: () {},
+              onMarkPaid: null,
+              onCancel: item.isPending ? () => _cancel(item) : null,
+            ),
+          ),
       ],
     );
   }
@@ -311,40 +354,60 @@ class _LoansPageState extends State<LoansPage> {
   Widget _buildAdminFilters(BuildContext context) {
     Widget chip(String key, String label) {
       final selected = _adminFilter == key;
-      return ChoiceChip(
-        label: Text(label),
-        selected: selected,
-        onSelected: (_) => setState(() => _adminFilter = key),
-      );
+      return ChoiceChip(label: Text(label), selected: selected, onSelected: (_) => setState(() => _adminFilter = key));
     }
-    return Wrap(spacing: 8, runSpacing: 8, children: [
-      chip('all', 'Semua'),
-      chip('pending', 'Pending'),
-      chip('approved', 'Disetujui'),
-      chip('rejected', 'Ditolak'),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      TextField(
+        controller: _searchController,
+        decoration: const InputDecoration(
+          labelText: 'Cari nama karyawan',
+          prefixIcon: Icon(Icons.search),
+          border: OutlineInputBorder(),
+        ),
+        onChanged: (_) => setState(() {}),
+      ),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        chip('all', 'Semua'),
+        chip('pending', 'Pending'),
+        chip('approved', 'Disetujui'),
+        chip('rejected', 'Ditolak'),
+        chip('unpaid_this_month', 'Belum dipotong bulan ini'),
+      ]),
     ]);
   }
 
   Widget _buildAdminList(BuildContext context) {
-    final filtered = _adminFilter == 'all' ? _items : _items.where((e) => e.status == _adminFilter).toList();
+    final q = _searchController.text.trim().toLowerCase();
+    final now = DateTime.now();
+    var filtered = _items.where((e) {
+      if (q.isNotEmpty) {
+        final hay = '${e.fullName} ${e.username}'.toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      if (_adminFilter == 'all') return true;
+      if (_adminFilter == 'unpaid_this_month') {
+        return e.isApproved && e.installments.any((ins) => !ins.isPaid && ins.dueDate.year == now.year && ins.dueDate.month == now.month);
+      }
+      return e.status == _adminFilter;
+    }).toList();
     if (filtered.isEmpty) {
       return Panel(child: Text('Tidak ada data peminjaman.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.inkSecondary)));
     }
-    return Column(
-      children: [
-        for (final item in filtered)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: _LoanCard(
-              item: item,
-              isAdmin: true,
-              onApprove: () => _decide(item, 'approved'),
-              onReject: () => _decide(item, 'rejected'),
-              onMarkPaid: (ins, paid) => _markPaid(item, ins, paid),
-            ),
+    return Column(children: [
+      for (final item in filtered)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _LoanCard(
+            item: item,
+            isAdmin: true,
+            onApprove: () => _decide(item, 'approved'),
+            onReject: () => _decide(item, 'rejected'),
+            onMarkPaid: (ins, paid) => _markPaid(item, ins, paid),
+            onCancel: null,
           ),
-      ],
-    );
+        ),
+    ]);
   }
 }
 
@@ -402,12 +465,13 @@ class _RupiahInputFormatter extends TextInputFormatter {
 }
 
 class _LoanCard extends StatelessWidget {
-  const _LoanCard({required this.item, required this.isAdmin, required this.onApprove, required this.onReject, required this.onMarkPaid});
+  const _LoanCard({required this.item, required this.isAdmin, required this.onApprove, required this.onReject, required this.onMarkPaid, required this.onCancel});
   final LoanItem item;
   final bool isAdmin;
   final VoidCallback onApprove;
   final VoidCallback onReject;
   final void Function(LoanInstallment ins, bool paid)? onMarkPaid;
+  final VoidCallback? onCancel;
 
   Color _statusColor(BuildContext context) {
     switch (item.status) {
@@ -415,6 +479,8 @@ class _LoanCard extends StatelessWidget {
         return context.success;
       case 'rejected':
         return context.danger;
+      case 'cancelled':
+        return context.inkSecondary;
       default:
         return context.warning;
     }
@@ -426,6 +492,8 @@ class _LoanCard extends StatelessWidget {
         return 'Disetujui';
       case 'rejected':
         return 'Ditolak';
+      case 'cancelled':
+        return 'Dibatalkan';
       default:
         return 'Menunggu approval';
     }
@@ -444,6 +512,8 @@ class _LoanCard extends StatelessWidget {
     final color = _statusColor(context);
     final next = _nextUnpaid();
     final paidCount = item.installments.where((e) => e.isPaid).length;
+    final unpaid = item.installments.where((e) => !e.isPaid).toList();
+    final remainingAmount = unpaid.fold<int>(0, (s, e) => s + e.amount);
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -478,6 +548,13 @@ class _LoanCard extends StatelessWidget {
         const SizedBox(height: 6),
         Text('Potong gaji: ${item.installmentCount}x • setiap tanggal ${item.deductionDay}',
             style: textTheme.bodySmall?.copyWith(color: context.inkSecondary)),
+        if (item.isApproved) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Sisa: ${unpaid.length}x / ${_rupiah(remainingAmount)}',
+            style: textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: unpaid.isEmpty ? context.success : context.warning),
+          ),
+        ],
         if (item.isApproved && next != null) ...[
           const SizedBox(height: 8),
           Container(
@@ -545,6 +622,10 @@ class _LoanCard extends StatelessWidget {
             const SizedBox(width: 8),
             OutlinedButton(onPressed: onReject, child: const Text('Tolak')),
           ]),
+        ],
+        if (!isAdmin && item.isPending && onCancel != null) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(onPressed: onCancel, icon: const Icon(Icons.close), label: const Text('Batalkan Pengajuan')),
         ],
       ]),
     );
@@ -776,4 +857,5 @@ class _CreateLoanSheetState extends State<_CreateLoanSheet> {
     );
   }
 }
+
 

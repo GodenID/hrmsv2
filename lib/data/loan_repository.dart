@@ -61,6 +61,7 @@ class LoanItem {
   bool get isPending => status == 'pending';
   bool get isApproved => status == 'approved';
   bool get isRejected => status == 'rejected';
+  bool get isCancelled => status == 'cancelled';
 }
 
 abstract class LoanRepository {
@@ -86,6 +87,7 @@ abstract class LoanRepository {
     required int installmentNo,
     required bool paid,
   });
+  Future<LoanItem> cancel({required AuthUser actor, required String id});
 }
 
 class ApiLoanRepository implements LoanRepository {
@@ -244,6 +246,16 @@ class ApiLoanRepository implements LoanRepository {
       Uri.parse('$_base/loans/$loanId/installments/$installmentNo/paid'),
       headers: await _h(),
       body: jsonEncode({'paid': paid}),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _item(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<LoanItem> cancel({required AuthUser actor, required String id}) async {
+    final res = await _client.put(
+      Uri.parse('$_base/loans/$id/cancel'),
+      headers: await _h(),
     );
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
     return _item(jsonDecode(res.body) as Map<String, dynamic>);

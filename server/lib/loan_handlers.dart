@@ -329,6 +329,28 @@ Router loanRouter(Db db, Config cfg) {
     }
   });
 
+  r.put('/loans/<id>/cancel', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      final out = await db.pool.runTx((tx) async {
+        final rs = await tx.execute(Sql.named('''
+          UPDATE loans
+          SET status = 'cancelled', updated_at = now()
+          WHERE id = @id::uuid AND username = @u AND status = 'pending'
+          RETURNING id
+        '''), parameters: {'id': id, 'u': u['username']});
+        if (rs.isEmpty) return null;
+        final loan = await _loanById(tx, id);
+        final inst = await _installments(tx, id);
+        return _loanJson(loan!, inst);
+      });
+      if (out == null) return json({'error': 'Pengajuan tidak ditemukan atau tidak bisa dibatalkan.'}, status: 404);
+      return json(out);
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
   r.put('/loans/<id>/status', (Request req, String id) async {
     try {
       final u = await me(req);
