@@ -1,0 +1,258 @@
+﻿import 'dart:convert';
+
+import 'package:postgres/postgres.dart';
+import 'package:shelf/shelf.dart';
+import 'package:shelf_router/shelf_router.dart';
+
+import 'authz.dart';
+import 'config.dart';
+import 'dates.dart';
+import 'db.dart';
+
+Response json(Object body, {int status = 200}) => Response(status, body: jsonEncode(body), headers: {'content-type': 'application/json'});
+
+Future<Map<String, dynamic>> readJson(Request req) async {
+  try { return jsonDecode(await req.readAsString()) as Map<String, dynamic>; } catch (_) { return {}; }
+}
+
+class _Http implements Exception {
+  const _Http(this.status, this.message);
+  final int status; final String message;
+}
+
+bool _isSuperAdmin(Map<String, dynamic> u) => u['role'] == 'superadmin';
+bool _canViewTeam(Map<String, dynamic> u) => u['role'] == 'superadmin' || u['role'] == 'bod' || u['role'] == 'manager';
+
+DateTime _monthStart(String ym) {
+  // ym = YYYY-MM
+  final parts = ym.split('-');
+  if (parts.length != 2) {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, 1);
+  }
+  final y = int.tryParse(parts[0]) ?? DateTime.now().year;
+  final m = int.tryParse(parts[1]) ?? DateTime.now().month;
+  return DateTime(y, m, 1);
+}
+
+String _ym(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}';
+
+Map<String, dynamic> _entryJson(Map<String, dynamic> r) => {
+  'id': (r['id'] as Object).toString(),
+  'assignmentId': (r['assignment_id'] as Object).toString(),
+  'periodMonth': _ym(r['period_month'] as DateTime),
+  'projectName': r['project_name'] ?? '',
+  'amount': (r['amount'] as num?)?.toInt() ?? 0,
+  'clientName': r['client_name'] ?? '',
+  'note': r['note'] ?? '',
+  'percentValue': r['percent_value'] == null ? null : double.tryParse(r['percent_value'].toString()),
+  'createdBy': r['created_by'],
+  'createdAt': isoUtc(r['created_at'] as DateTime),
+};
+
+Router kpiRouter(Db db, Config cfg) {
+  final r = Router();
+
+  Future<Map<String, dynamic>> me(Request req) async {
+    final u = await authedUser(req, db, cfg);
+    if (u == null) throw const _Http(401, 'Sesi berakhir. Silakan masuk kembali.');
+    return u;
+  }
+
+  Future<List<Map<String, dynamic>>> _assignmentsWithEntries(TxSession tx, String username, DateTime monthStart) async {
+    final as = await tx.execute(Sql.named('''
+      SELECT a.id, a.username, a.title, a.kind, a.created_by, a.created_at, u.full_name
+      FROM kpi_assignments a
+      JOIN users u ON u.username = a.username
+      WHERE a.username = @u
+      ORDER BY a.created_at ASC
+    '''), parameters: {'u': username});
+    final out = <Map<String, dynamic>>[];
+    for (final row in as) {
+      final a = row.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+      final aid = (a['id'] as Object).toString();
+      final es = await tx.execute(Sql.named('''
+        SELECT * FROM kpi_entries
+        WHERE assignment_id = @id::uuid AND period_month = @m::date
+        ORDER BY created_at ASC
+      '''), parameters: {'id': aid, 'm': monthStart.toIso8601String().substring(0, 10)});
+      final entries = [for (final e in es) _entryJson(e.toColumnMap().map((k, v) => MapEntry(k.toString(), v)))];
+      out.add({
+        'id': aid,
+        'username': a['username'],
+        'fullName': a['full_name'],
+        'title': a['title'],
+        'kind': a['kind'],
+        'createdBy': a['created_by'],
+        'createdAt': isoUtc(a['created_at'] as DateTime),
+        'entries': entries,
+      });
+    }
+    return out;
+  }
+
+  r.get('/kpi/mine', (Request req) async {
+    try {
+      final u = await me(req);
+      final month = _monthStart((req.url.queryParameters['month'] ?? '').trim());
+      final data = await db.pool.runTx((tx) => _assignmentsWithEntries(tx, (u['username'] ?? '').toString(), month));
+      return json({'month': _ym(month), 'assignments': data});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.get('/kpi', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_canViewTeam(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final username = (req.url.queryParameters['username'] ?? '').trim();
+      if (username.isEmpty) return json({'error': 'Username wajib diisi.'}, status: 400);
+      final month = _monthStart((req.url.queryParameters['month'] ?? '').trim());
+      final data = await db.pool.runTx((tx) => _assignmentsWithEntries(tx, username, month));
+      return json({'month': _ym(month), 'assignments': data});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.post('/kpi/assignments', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      final username = (body['username'] as String? ?? '').trim();
+      final title = (body['title'] as String? ?? '').trim();
+      final kind = (body['kind'] as String? ?? '').trim();
+      const allowed = {'project', 'client', 'percent_admin', 'note'};
+      if (username.isEmpty || title.isEmpty || !allowed.contains(kind)) {
+        return json({'error': 'Data KPI tidak lengkap.'}, status: 400);
+      }
+      final rs = await db.pool.execute(Sql.named('''
+        INSERT INTO kpi_assignments(username, title, kind, created_by)
+        SELECT @u, @t, @k, @by
+        WHERE EXISTS (SELECT 1 FROM users WHERE username=@u)
+        RETURNING id, username, title, kind, created_by, created_at
+      '''), parameters: {'u': username, 't': title, 'k': kind, 'by': u['username']});
+      if (rs.isEmpty) return json({'error': 'User tidak ditemukan.'}, status: 404);
+      final a = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+      return json({
+        'id': (a['id'] as Object).toString(),
+        'username': a['username'],
+        'title': a['title'],
+        'kind': a['kind'],
+        'createdBy': a['created_by'],
+        'createdAt': isoUtc(a['created_at'] as DateTime),
+        'entries': [],
+      });
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.delete('/kpi/assignments/<id>', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final rs = await db.pool.execute(Sql.named('DELETE FROM kpi_assignments WHERE id=@id::uuid RETURNING id'), parameters: {'id': id});
+      if (rs.isEmpty) return json({'error': 'KPI tidak ditemukan.'}, status: 404);
+      return json({'ok': true});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.post('/kpi/entries', (Request req) async {
+    try {
+      final u = await me(req);
+      final body = await readJson(req);
+      final assignmentId = (body['assignmentId'] as String? ?? '').trim();
+      final month = _monthStart((body['month'] as String? ?? '').trim());
+      final projectName = (body['projectName'] as String? ?? '').trim();
+      final amount = (body['amount'] is num) ? (body['amount'] as num).toInt() : int.tryParse('${body['amount'] ?? '0'}') ?? 0;
+      final clientName = (body['clientName'] as String? ?? '').trim();
+      final note = (body['note'] as String? ?? '').trim();
+      final percentValue = body['percentValue'] == null ? null : double.tryParse('${body['percentValue']}');
+
+      final out = await db.pool.runTx((tx) async {
+        final asg = await tx.execute(Sql.named('SELECT * FROM kpi_assignments WHERE id=@id::uuid'), parameters: {'id': assignmentId});
+        if (asg.isEmpty) throw const _Http(404, 'KPI tidak ditemukan.');
+        final a = asg.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+        final owner = (a['username'] ?? '').toString();
+        final kind = (a['kind'] ?? '').toString();
+        final isOwner = (u['username'] ?? '') == owner;
+        final isAdmin = _isSuperAdmin(u);
+
+        if (kind == 'percent_admin') {
+          if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa mengisi indikator ini.');
+          if (percentValue == null || percentValue < 0 || percentValue > 100) {
+            throw const _Http(400, 'Persentase harus 0-100.');
+          }
+          // upsert satu nilai per bulan
+          await tx.execute(Sql.named('DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date'), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
+        } else {
+          if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+          if (kind == 'project') {
+            if (projectName.isEmpty) throw const _Http(400, 'Nama project wajib diisi.');
+            if (amount <= 0) throw const _Http(400, 'Nominal PO wajib diisi.');
+          } else if (kind == 'client') {
+            if (clientName.isEmpty) throw const _Http(400, 'Nama client/area wajib diisi.');
+          } else if (kind == 'note') {
+            if (note.isEmpty) throw const _Http(400, 'Catatan wajib diisi.');
+          }
+        }
+
+        final rs = await tx.execute(Sql.named('''
+          INSERT INTO kpi_entries(assignment_id, period_month, project_name, amount, client_name, note, percent_value, created_by)
+          VALUES (@aid::uuid, @m::date, @pn, @amt, @cn, @note, @pv, @by)
+          RETURNING *
+        '''), parameters: {
+          'aid': assignmentId,
+          'm': month.toIso8601String().substring(0, 10),
+          'pn': projectName,
+          'amt': amount,
+          'cn': clientName,
+          'note': note,
+          'pv': percentValue,
+          'by': u['username'],
+        });
+        return _entryJson(rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v)));
+      });
+      return json(out);
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.delete('/kpi/entries/<id>', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      final rows = await db.pool.runTx((tx) async {
+        final rs = await tx.execute(Sql.named('''
+          SELECT e.id, a.username, a.kind
+          FROM kpi_entries e JOIN kpi_assignments a ON a.id=e.assignment_id
+          WHERE e.id=@id::uuid
+        '''), parameters: {'id': id});
+        if (rs.isEmpty) return null;
+        final m = rs.first.toColumnMap();
+        final owner = (m['username'] ?? '').toString();
+        final kind = (m['kind'] ?? '').toString();
+        final isOwner = (u['username'] ?? '') == owner;
+        final isAdmin = _isSuperAdmin(u);
+        if (kind == 'percent_admin') {
+          if (!isAdmin) throw const _Http(403, 'Akses ditolak.');
+        } else {
+          if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+        }
+        await tx.execute(Sql.named('DELETE FROM kpi_entries WHERE id=@id::uuid'), parameters: {'id': id});
+        return true;
+      });
+      if (rows == null) return json({'error': 'Entri tidak ditemukan.'}, status: 404);
+      return json({'ok': true});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  return r;
+}

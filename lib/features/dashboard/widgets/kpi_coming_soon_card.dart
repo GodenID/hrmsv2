@@ -67,7 +67,7 @@ class KpiComingSoonCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'KPI / Job Desk',
+                            'KPI Bulanan',
                             style: textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -75,8 +75,8 @@ class KpiComingSoonCard extends StatelessWidget {
                           const SizedBox(height: 6),
                           Text(
                             isSuperAdmin
-                                ? 'Tetapkan dan pantau job desk tim.'
-                                : 'Lihat dan isi job desk yang ditetapkan untuk Anda.',
+                                ? 'Tetapkan indikator dan pantau KPI tim per bulan.'
+                                : 'Isi KPI bulanan Anda (closing, client, aktivitas).',
                             style: textTheme.bodySmall?.copyWith(
                               color: context.inkSecondary,
                             ),

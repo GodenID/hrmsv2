@@ -1,0 +1,179 @@
+﻿import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../core/session_storage.dart';
+import 'api/api_time.dart';
+import 'auth_repository.dart';
+
+class KpiEntry {
+  const KpiEntry({
+    required this.id,
+    required this.assignmentId,
+    required this.periodMonth,
+    required this.projectName,
+    required this.amount,
+    required this.clientName,
+    required this.note,
+    required this.percentValue,
+    required this.createdBy,
+    required this.createdAt,
+  });
+  final String id;
+  final String assignmentId;
+  final String periodMonth; // YYYY-MM
+  final String projectName;
+  final int amount;
+  final String clientName;
+  final String note;
+  final double? percentValue;
+  final String createdBy;
+  final DateTime createdAt;
+}
+
+class KpiAssignment {
+  const KpiAssignment({
+    required this.id,
+    required this.username,
+    required this.fullName,
+    required this.title,
+    required this.kind,
+    required this.createdBy,
+    required this.createdAt,
+    required this.entries,
+  });
+  final String id;
+  final String username;
+  final String fullName;
+  final String title;
+  final String kind; // project|client|percent_admin|note
+  final String createdBy;
+  final DateTime createdAt;
+  final List<KpiEntry> entries;
+}
+
+class KpiMonthData {
+  const KpiMonthData({required this.month, required this.assignments});
+  final String month;
+  final List<KpiAssignment> assignments;
+}
+
+abstract class KpiRepository {
+  Future<KpiMonthData> fetchMine(AuthUser user, {required String month});
+  Future<KpiMonthData> fetchForUser(AuthUser actor, {required String username, required String month});
+  Future<KpiAssignment> createAssignment({required AuthUser actor, required String username, required String title, required String kind});
+  Future<void> deleteAssignment({required AuthUser actor, required String id});
+  Future<KpiEntry> addEntry({
+    required AuthUser actor,
+    required String assignmentId,
+    required String month,
+    String projectName = '',
+    int amount = 0,
+    String clientName = '',
+    String note = '',
+    double? percentValue,
+  });
+  Future<void> deleteEntry({required AuthUser actor, required String id});
+}
+
+class ApiKpiRepository implements KpiRepository {
+  ApiKpiRepository({http.Client? client, required String baseUrl, required SessionStorage sessionStorage})
+      : _client = client ?? http.Client(),
+        _base = baseUrl.replaceAll(RegExp(r'/$'), ''),
+        _sessions = sessionStorage;
+  final http.Client _client;
+  final String _base;
+  final SessionStorage _sessions;
+
+  Future<Map<String, String>> _h() async {
+    final t = await _sessions.readToken();
+    if (t == null || t.isEmpty) throw const AuthException('Sesi berakhir. Silakan masuk kembali.');
+    return {'content-type': 'application/json', 'authorization': 'Bearer $t'};
+  }
+
+  Never _throw(String body, int status) {
+    String msg = 'Terjadi kesalahan. Coba lagi.';
+    try { final m = jsonDecode(body); if (m is Map && m['error'] != null) msg = m['error'].toString(); if (m is Map && m['message'] != null) msg = m['message'].toString(); } catch (_) {}
+    throw Exception(msg);
+  }
+
+  KpiEntry _entry(Map<String, dynamic> m) => KpiEntry(
+        id: (m['id'] ?? '').toString(),
+        assignmentId: (m['assignmentId'] ?? '').toString(),
+        periodMonth: (m['periodMonth'] ?? '').toString(),
+        projectName: (m['projectName'] ?? '').toString(),
+        amount: (m['amount'] as num?)?.toInt() ?? 0,
+        clientName: (m['clientName'] ?? '').toString(),
+        note: (m['note'] ?? '').toString(),
+        percentValue: (m['percentValue'] as num?)?.toDouble(),
+        createdBy: (m['createdBy'] ?? '').toString(),
+        createdAt: apiDateTime(m['createdAt']),
+      );
+
+  KpiAssignment _assignment(Map<String, dynamic> m) => KpiAssignment(
+        id: (m['id'] ?? '').toString(),
+        username: (m['username'] ?? '').toString(),
+        fullName: (m['fullName'] ?? '').toString(),
+        title: (m['title'] ?? '').toString(),
+        kind: (m['kind'] ?? '').toString(),
+        createdBy: (m['createdBy'] ?? '').toString(),
+        createdAt: apiDateTime(m['createdAt']),
+        entries: [for (final e in (m['entries'] as List? ?? [])) _entry(Map<String, dynamic>.from(e as Map))],
+      );
+
+  KpiMonthData _monthData(String body) {
+    final m = jsonDecode(body) as Map<String, dynamic>;
+    return KpiMonthData(
+      month: (m['month'] ?? '').toString(),
+      assignments: [for (final e in (m['assignments'] as List? ?? [])) _assignment(Map<String, dynamic>.from(e as Map))],
+    );
+  }
+
+  @override
+  Future<KpiMonthData> fetchMine(AuthUser user, {required String month}) async {
+    final res = await _client.get(Uri.parse('$_base/kpi/mine?month=$month'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _monthData(res.body);
+  }
+
+  @override
+  Future<KpiMonthData> fetchForUser(AuthUser actor, {required String username, required String month}) async {
+    final res = await _client.get(Uri.parse('$_base/kpi?username=${Uri.encodeQueryComponent(username)}&month=$month'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _monthData(res.body);
+  }
+
+  @override
+  Future<KpiAssignment> createAssignment({required AuthUser actor, required String username, required String title, required String kind}) async {
+    final res = await _client.post(Uri.parse('$_base/kpi/assignments'), headers: await _h(), body: jsonEncode({'username': username, 'title': title, 'kind': kind}));
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _assignment(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> deleteAssignment({required AuthUser actor, required String id}) async {
+    final res = await _client.delete(Uri.parse('$_base/kpi/assignments/$id'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+
+  @override
+  Future<KpiEntry> addEntry({required AuthUser actor, required String assignmentId, required String month, String projectName = '', int amount = 0, String clientName = '', String note = '', double? percentValue}) async {
+    final res = await _client.post(Uri.parse('$_base/kpi/entries'), headers: await _h(), body: jsonEncode({
+      'assignmentId': assignmentId,
+      'month': month,
+      'projectName': projectName,
+      'amount': amount,
+      'clientName': clientName,
+      'note': note,
+      'percentValue': percentValue,
+    }));
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _entry(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> deleteEntry({required AuthUser actor, required String id}) async {
+    final res = await _client.delete(Uri.parse('$_base/kpi/entries/$id'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+}
