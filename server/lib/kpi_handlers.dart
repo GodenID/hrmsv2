@@ -225,13 +225,19 @@ Router kpiRouter(Db db, Config cfg) {
           }
         }
 
+        // Untuk tugas harian, periode bulan mengikuti tanggal entri agar
+        // akumulasi bulanan selalu benar.
+        final periodMonth = (kind == 'daily_task' && entryDate != null)
+            ? DateTime(entryDate.year, entryDate.month, 1)
+            : month;
+
         final rs = await tx.execute(Sql.named('''
           INSERT INTO kpi_entries(assignment_id, period_month, project_name, amount, client_name, note, percent_value, created_by, entry_date, target_value, actual_value, is_done)
           VALUES (@aid::uuid, @m::date, @pn, @amt, @cn, @note, @pv, @by, @ed::date, @tv, @av, @done)
           RETURNING *
         '''), parameters: {
           'aid': assignmentId,
-          'm': month.toIso8601String().substring(0, 10),
+          'm': periodMonth.toIso8601String().substring(0, 10),
           'pn': projectName,
           'amt': amount,
           'cn': clientName,
