@@ -204,8 +204,20 @@ class _JobDeskPageState extends State<JobDeskPage> {
       context: context,
       target: target,
       user: user,
+      month: _month,
     );
     if (created) _load(keepData: true);
+  }
+
+  Future<void> _setMonthlyTarget(KpiAssignment a) async {
+    final user = SessionScope.userOf(context);
+    final saved = await showMonthlyTargetDialog(
+      context: context,
+      assignment: a,
+      month: _month,
+      user: user,
+    );
+    if (saved) _load(keepData: true);
   }
 
   Future<void> _editAssignment(KpiAssignment a) async {
@@ -272,10 +284,56 @@ class _JobDeskPageState extends State<JobDeskPage> {
     return '${DateFormatId.monthName(int.parse(p[1]))} ${p[0]}';
   }
 
-  List<KpiAssignment> _dailyItems(KpiMonthData? data) => [
-        for (final a in data?.assignments ?? const <KpiAssignment>[])
-          if (a.kind == 'daily_task') a,
-      ];
+  List<KpiAssignment> _dailyItems(KpiMonthData? data) {
+    final items = [
+      for (final a in data?.assignments ?? const <KpiAssignment>[])
+        if (a.kind == 'daily_task') a,
+    ];
+    items.sort((a, b) {
+      final ea = (a.entityName ?? '').toLowerCase();
+      final eb = (b.entityName ?? '').toLowerCase();
+      final c = ea.compareTo(eb);
+      if (c != 0) return c;
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+    return items;
+  }
+
+  /// Kelompokkan indikator per perusahaan/entitas. Indikator tanpa entitas
+  /// masuk grup "Umum" (ditampilkan paling atas).
+  List<_KpiGroup> _groupAssignments(List<KpiAssignment> assignments) {
+    final map = <String, List<KpiAssignment>>{};
+    final names = <String, String>{};
+    for (final a in assignments) {
+      final key = (a.entityId == null || a.entityId!.isEmpty)
+          ? '__umum__'
+          : a.entityId!;
+      map.putIfAbsent(key, () => []).add(a);
+      if (key != '__umum__') {
+        names[key] = (a.entityName == null || a.entityName!.isEmpty)
+            ? 'Perusahaan'
+            : a.entityName!;
+      }
+    }
+    final groups = <_KpiGroup>[];
+    if (map.containsKey('__umum__')) {
+      groups.add(_KpiGroup(
+        id: '__umum__',
+        name: 'Umum',
+        assignments: map['__umum__']!,
+      ));
+    }
+    final keys = map.keys.where((k) => k != '__umum__').toList()
+      ..sort((a, b) => names[a]!.toLowerCase().compareTo(names[b]!.toLowerCase()));
+    for (final k in keys) {
+      groups.add(_KpiGroup(
+        id: k,
+        name: names[k]!,
+        assignments: map[k]!,
+      ));
+    }
+    return groups;
+  }
 
   Map<DateTime, int> _dailyEntryDates(KpiMonthData? data) {
     final out = <DateTime, int>{};
@@ -369,19 +427,37 @@ class _JobDeskPageState extends State<JobDeskPage> {
         if (data == null || data.assignments.isEmpty)
           _buildEmpty(context, isAdmin)
         else
-          for (final a in data.assignments)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: _AssignmentCard(
-                assignment: a,
-                isAdmin: isAdmin,
-                isOwner: a.username == SessionScope.userOf(context).username,
-                onAdd: () => _addEntry(a),
-                onEditAssignment: () => _editAssignment(a),
-                onDeleteEntry: _deleteEntry,
-                onDeleteAssignment: () => _deleteAssignment(a),
-              ),
-            ),
+          () {
+            final groups = _groupAssignments(data.assignments);
+            final showGroupHeader =
+                groups.length > 1 || groups.any((g) => g.id != '__umum__');
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final g in groups) ...[
+                  if (showGroupHeader) ...[
+                    _EntityGroupHeader(group: g),
+                    const SizedBox(height: 10),
+                  ],
+                  for (final a in g.assignments)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: _AssignmentCard(
+                        assignment: a,
+                        isAdmin: isAdmin,
+                        isOwner:
+                            a.username == SessionScope.userOf(context).username,
+                        onAdd: () => _addEntry(a),
+                        onEditAssignment: () => _editAssignment(a),
+                        onSetTarget: () => _setMonthlyTarget(a),
+                        onDeleteEntry: _deleteEntry,
+                        onDeleteAssignment: () => _deleteAssignment(a),
+                      ),
+                    ),
+                ],
+              ],
+            );
+          }(),
       ],
     );
   }
@@ -629,6 +705,162 @@ class _JobDeskPageState extends State<JobDeskPage> {
   }
 }
 
+class _KpiGroup {
+  const _KpiGroup({
+    required this.id,
+    required this.name,
+    required this.assignments,
+  });
+  final String id;
+  final String name;
+  final List<KpiAssignment> assignments;
+}
+
+/// Header grup per perusahaan/entitas: nama perusahaan + ringkasan target
+/// dan progress gabungan indikator di dalamnya.
+class _EntityGroupHeader extends StatelessWidget {
+  const _EntityGroupHeader({required this.group});
+  final _KpiGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    var currencyTarget = 0.0;
+    var currencyActual = 0.0;
+    var countTarget = 0.0;
+    var countActual = 0.0;
+
+    for (final a in group.assignments) {
+      final entries = a.entries;
+      if (a.kind == 'project') {
+        final targetEntry =
+            entries.where((e) => e.note == '__target__').firstOrNull;
+        currencyTarget += targetEntry?.targetValue ?? 0;
+        currencyActual += entries
+            .where((e) => e.note != '__target__')
+            .fold<double>(0, (s, e) => s + e.amount);
+      } else if (a.kind == 'monthly_target') {
+        final targetEntry =
+            entries.where((e) => e.note == '__target__').firstOrNull;
+        currencyTarget += targetEntry?.targetValue ?? 0;
+        currencyActual += entries
+            .where((e) => e.note != '__target__')
+            .fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+      } else if (a.kind == 'daily_task') {
+        countTarget +=
+            entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
+        countActual +=
+            entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+      }
+    }
+
+    final isUmum = group.id == '__umum__';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: context.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: isUmum ? context.surfaceMuted : context.accentSubtle,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  isUmum ? Icons.person_outline_rounded : Icons.apartment_rounded,
+                  size: 17,
+                  color: isUmum ? context.inkSecondary : context.accentText,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  group.name,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text(
+                '${group.assignments.length} indikator',
+                style: textTheme.bodySmall,
+              ),
+            ],
+          ),
+          if (currencyTarget > 0) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Closing ${formatRupiah(currencyActual)} / ${formatRupiah(currencyTarget)}',
+                    style: textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: context.ink,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${((currencyActual / currencyTarget) * 100).round()}%',
+                  style: textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: context.accentText,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            _ProgressBar(
+              value: currencyActual / currencyTarget,
+              color: context.accentText,
+              height: 6,
+            ),
+          ],
+          if (countTarget > 0) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Aktivitas ${formatNumber(countActual)} / ${formatNumber(countTarget)}',
+                    style: textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: context.ink,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${((countActual / countTarget) * 100).round()}%',
+                  style: textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.warning,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            _ProgressBar(
+              value: countActual / countTarget,
+              color: AppColors.warning,
+              height: 6,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _ErrorPanel extends StatelessWidget {
   const _ErrorPanel({required this.message, required this.onRetry});
   final String message;
@@ -816,7 +1048,14 @@ class _SummaryTiles extends StatelessWidget {
       switch (a.kind) {
         case 'project':
           hasProject = true;
-          closingTotal += entries.fold<int>(0, (s, e) => s + e.amount);
+          final targetEntry =
+              entries.where((e) => e.note == '__target__').firstOrNull;
+          final sum = entries
+              .where((e) => e.note != '__target__')
+              .fold<int>(0, (s, e) => s + e.amount);
+          closingTotal += sum;
+          final target = targetEntry?.targetValue ?? 0;
+          if (target > 0) progressList.add(sum / target);
           break;
         case 'client':
           hasClient = true;
@@ -1153,9 +1392,34 @@ class _DailyFormCardState extends State<_DailyFormCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  a.title,
-                  style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        a.title,
+                        style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if ((a.entityName ?? '').isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: style.background,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          a.entityName!,
+                          style: TextStyle(
+                            color: style.color,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 1),
                 Text(
@@ -1700,6 +1964,7 @@ class _AssignmentCard extends StatelessWidget {
     required this.isOwner,
     required this.onAdd,
     required this.onEditAssignment,
+    required this.onSetTarget,
     required this.onDeleteEntry,
     required this.onDeleteAssignment,
   });
@@ -1709,6 +1974,7 @@ class _AssignmentCard extends StatelessWidget {
   final bool isOwner;
   final VoidCallback onAdd;
   final VoidCallback onEditAssignment;
+  final VoidCallback onSetTarget;
   final void Function(KpiEntry) onDeleteEntry;
   final VoidCallback onDeleteAssignment;
 
@@ -1718,7 +1984,7 @@ class _AssignmentCard extends StatelessWidget {
   }
 
   List<KpiEntry> get _visibleEntries {
-    if (assignment.kind == 'monthly_target') {
+    if (assignment.kind == 'monthly_target' || assignment.kind == 'project') {
       return assignment.entries.where((e) => e.note != '__target__').toList();
     }
     return assignment.entries;
@@ -1913,38 +2179,93 @@ class _AssignmentCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     if (assignment.kind == 'project') {
-      final total = entries.fold<int>(0, (s, e) => s + e.amount);
-      final avg = entries.isEmpty ? 0 : (total / entries.length).round();
+      final targetEntry =
+          entries.where((e) => e.note == '__target__').firstOrNull;
+      final projectEntries =
+          entries.where((e) => e.note != '__target__').toList();
+      final total = projectEntries.fold<int>(0, (s, e) => s + e.amount);
+      final target = targetEntry?.targetValue ?? 0;
+      final pct = target > 0 ? total / target : null;
+      final remaining = target > 0
+          ? (target - total).clamp(0, double.infinity).toDouble()
+          : 0.0;
+      final avg =
+          projectEntries.isEmpty ? 0 : (total / projectEntries.length).round();
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Total Closing', style: textTheme.bodySmall),
-          const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              formatRupiah(total),
-              style: textTheme.headlineSmall?.copyWith(
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
-                color: accent,
-                fontFeatures: const [FontFeature.tabularFigures()],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Total Closing', style: textTheme.bodySmall),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        formatRupiah(total),
+                        style: textTheme.headlineSmall?.copyWith(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    if (target > 0) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'dari target ${formatRupiah(target)}',
+                        style: textTheme.bodySmall,
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
+              if (pct != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: context.successSubtle,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${(pct * 100).round()}%',
+                    style: textTheme.labelMedium?.copyWith(
+                      color: context.success,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
           ),
+          if (pct != null) ...[
+            const SizedBox(height: 10),
+            _ProgressBar(value: pct, color: accent),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
+              if (target > 0)
+                _MiniStat(label: 'Sisa target', value: formatRupiah(remaining)),
               _MiniStat(
                 label: 'Rata-rata / project',
-                value: entries.isEmpty ? '-' : formatRupiah(avg),
+                value: projectEntries.isEmpty ? '-' : formatRupiah(avg),
               ),
-              _MiniStat(label: 'Jumlah project', value: '${entries.length}'),
+              _MiniStat(
+                label: 'Jumlah project',
+                value: '${projectEntries.length}',
+              ),
             ],
           ),
+          if (isAdmin) _adminTargetButton(context, target > 0),
         ],
       );
     }
@@ -2139,6 +2460,7 @@ class _AssignmentCard extends StatelessWidget {
               ),
             ],
           ),
+          if (isAdmin) _adminTargetButton(context, target > 0),
         ],
       );
     }
@@ -2162,6 +2484,29 @@ class _AssignmentCard extends StatelessWidget {
           child: Text('catatan tercatat', style: textTheme.bodySmall),
         ),
       ],
+    );
+  }
+
+  Widget _adminTargetButton(BuildContext context, bool hasTarget) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          minimumSize: const Size(0, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: onSetTarget,
+        icon: Icon(Icons.flag_outlined, size: 16, color: context.accentText),
+        label: Text(
+          hasTarget ? 'Ubah target bulanan' : 'Set target bulanan',
+          style: TextStyle(
+            color: context.accentText,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
     );
   }
 

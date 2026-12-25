@@ -47,6 +47,9 @@ class _StubOvertime implements OvertimeRepository {
 
 class _StubEvent implements EventRepository {
   @override
+  Future<List<EventEntity>> fetchEntities(AuthUser viewer) async => const [];
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
@@ -97,6 +100,7 @@ class _FakeKpi implements KpiRepository {
     required String title,
     required String kind,
     double? dailyTarget,
+    String? entityId,
   }) async {
     createdUsername = username;
     createdTitle = title;
@@ -176,6 +180,7 @@ void main() {
                     context: context,
                     target: target,
                     user: user,
+                    month: '2026-12',
                   ),
                   child: const Text('Buka'),
                 ),

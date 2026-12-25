@@ -69,9 +69,11 @@ Router kpiRouter(Db db, Config cfg) {
 
   Future<List<Map<String, dynamic>>> _assignmentsWithEntries(TxSession tx, String username, DateTime monthStart) async {
     final as = await tx.execute(Sql.named('''
-      SELECT a.id, a.username, a.title, a.kind, a.created_by, a.created_at, a.daily_target, u.full_name
+      SELECT a.id, a.username, a.title, a.kind, a.created_by, a.created_at, a.daily_target,
+             a.entity_id, en.name AS entity_name, u.full_name
       FROM kpi_assignments a
       JOIN users u ON u.username = a.username
+      LEFT JOIN event_entities en ON en.id = a.entity_id
       WHERE a.username = @u
       ORDER BY a.created_at ASC
     '''), parameters: {'u': username});
@@ -92,6 +94,8 @@ Router kpiRouter(Db db, Config cfg) {
         'title': a['title'],
         'kind': a['kind'],
         'dailyTarget': _num(a['daily_target']),
+        'entityId': a['entity_id'] == null ? null : a['entity_id'].toString(),
+        'entityName': a['entity_name'],
         'createdBy': a['created_by'],
         'createdAt': isoUtc(a['created_at'] as DateTime),
         'entries': entries,
@@ -169,6 +173,7 @@ Router kpiRouter(Db db, Config cfg) {
       final title = (body['title'] as String? ?? '').trim();
       final kind = (body['kind'] as String? ?? '').trim();
       final dailyTarget = body['dailyTarget'] == null ? null : double.tryParse('${body['dailyTarget']}');
+      final entityId = (body['entityId'] as String? ?? '').trim();
       const allowed = {'project', 'client', 'percent_admin', 'note', 'daily_task', 'monthly_target'};
       if (username.isEmpty || title.isEmpty || !allowed.contains(kind)) {
         return json({'error': 'Data KPI tidak lengkap.'}, status: 400);
@@ -176,27 +181,35 @@ Router kpiRouter(Db db, Config cfg) {
       if (dailyTarget != null && dailyTarget < 0) {
         return json({'error': 'Target harian tidak valid.'}, status: 400);
       }
+      if (entityId.isNotEmpty) {
+        final ent = await db.pool.execute(Sql.named('SELECT id FROM event_entities WHERE id=@e::uuid'),
+            parameters: {'e': entityId});
+        if (ent.isEmpty) return json({'error': 'Perusahaan tidak ditemukan.'}, status: 404);
+      }
       final rs = await db.pool.execute(Sql.named('''
-        INSERT INTO kpi_assignments(username, title, kind, created_by, daily_target)
-        SELECT @u, @t, @k, @by, @dt
+        INSERT INTO kpi_assignments(username, title, kind, created_by, daily_target, entity_id)
+        SELECT @u, @t, @k, @by, @dt, @eid::uuid
         WHERE EXISTS (SELECT 1 FROM users WHERE username=@u)
-        RETURNING id, username, title, kind, daily_target, created_by, created_at
+        RETURNING id, username, title, kind, daily_target, entity_id, created_by, created_at
       '''), parameters: {
         'u': username,
         't': title,
         'k': kind,
         'by': u['username'],
         'dt': kind == 'daily_task' ? dailyTarget : null,
+        'eid': entityId.isEmpty ? null : entityId,
       });
       if (rs.isEmpty) return json({'error': 'User tidak ditemukan.'}, status: 404);
       final a = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
       return json({
         'id': (a['id'] as Object).toString(),
         'username': a['username'],
-        'fullName': a['full_name'],
+        'fullName': u['full_name'],
         'title': a['title'],
         'kind': a['kind'],
         'dailyTarget': _num(a['daily_target']),
+        'entityId': a['entity_id'] == null ? null : a['entity_id'].toString(),
+        'entityName': null,
         'createdBy': a['created_by'],
         'createdAt': isoUtc(a['created_at'] as DateTime),
         'entries': [],
@@ -213,17 +226,31 @@ Router kpiRouter(Db db, Config cfg) {
       final body = await readJson(req);
       final title = (body['title'] as String? ?? '').trim();
       final dailyTarget = body['dailyTarget'] == null ? null : double.tryParse('${body['dailyTarget']}');
+      final hasEntity = body.containsKey('entityId');
+      final entityId = (body['entityId'] as String? ?? '').trim();
       if (title.isEmpty) return json({'error': 'Nama indikator wajib diisi.'}, status: 400);
       if (dailyTarget != null && dailyTarget < 0) {
         return json({'error': 'Target harian tidak valid.'}, status: 400);
       }
+      if (hasEntity && entityId.isNotEmpty) {
+        final ent = await db.pool.execute(Sql.named('SELECT id FROM event_entities WHERE id=@e::uuid'),
+            parameters: {'e': entityId});
+        if (ent.isEmpty) return json({'error': 'Perusahaan tidak ditemukan.'}, status: 404);
+      }
       final rs = await db.pool.execute(Sql.named('''
         UPDATE kpi_assignments
         SET title = @t,
-            daily_target = CASE WHEN kind = 'daily_task' THEN @dt ELSE daily_target END
+            daily_target = CASE WHEN kind = 'daily_task' THEN @dt ELSE daily_target END,
+            entity_id = CASE WHEN @hasE THEN @eid::uuid ELSE entity_id END
         WHERE id = @id::uuid
-        RETURNING id, username, title, kind, daily_target, created_by, created_at
-      '''), parameters: {'id': id, 't': title, 'dt': dailyTarget});
+        RETURNING id, username, title, kind, daily_target, entity_id, created_by, created_at
+      '''), parameters: {
+        'id': id,
+        't': title,
+        'dt': dailyTarget,
+        'hasE': hasEntity,
+        'eid': entityId.isEmpty ? null : entityId,
+      });
       if (rs.isEmpty) return json({'error': 'KPI tidak ditemukan.'}, status: 404);
       final a = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
       return json({
@@ -232,6 +259,8 @@ Router kpiRouter(Db db, Config cfg) {
         'title': a['title'],
         'kind': a['kind'],
         'dailyTarget': _num(a['daily_target']),
+        'entityId': a['entity_id'] == null ? null : a['entity_id'].toString(),
+        'entityName': null,
         'createdBy': a['created_by'],
         'createdAt': isoUtc(a['created_at'] as DateTime),
         'entries': [],
@@ -298,7 +327,12 @@ Router kpiRouter(Db db, Config cfg) {
           if (entryDate == null) throw const _Http(400, 'Tanggal wajib diisi.');
         } else {
           if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
-          if (kind == 'project') {
+          if (isTargetSet && kind == 'project') {
+            // Target bulanan untuk indikator Closing Penjualan.
+            if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa set target bulanan.');
+            if (targetValue == null || targetValue <= 0) throw const _Http(400, 'Target bulanan wajib diisi.');
+            await tx.execute(Sql.named("DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date AND note='__target__'"), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
+          } else if (kind == 'project') {
             if (projectName.isEmpty) throw const _Http(400, 'Nama project wajib diisi.');
             if (amount <= 0) throw const _Http(400, 'Nominal PO wajib diisi.');
           } else if (kind == 'client') {
@@ -372,7 +406,7 @@ Router kpiRouter(Db db, Config cfg) {
       final u = await me(req);
       final rows = await db.pool.runTx((tx) async {
         final rs = await tx.execute(Sql.named('''
-          SELECT e.id, a.username, a.kind
+          SELECT e.id, e.note, a.username, a.kind
           FROM kpi_entries e JOIN kpi_assignments a ON a.id=e.assignment_id
           WHERE e.id=@id::uuid
         '''), parameters: {'id': id});
@@ -380,8 +414,11 @@ Router kpiRouter(Db db, Config cfg) {
         final m = rs.first.toColumnMap();
         final owner = (m['username'] ?? '').toString();
         final kind = (m['kind'] ?? '').toString();
+        final note = (m['note'] ?? '').toString();
         final isOwner = (u['username'] ?? '') == owner;
         final isAdmin = _isSuperAdmin(u);
+        // Baris target bulanan (__target__) hanya bisa dihapus admin.
+        if (note == '__target__' && !isAdmin) throw const _Http(403, 'Akses ditolak.');
         if (kind == 'percent_admin' || (kind == 'monthly_target' && !isOwner && isAdmin)) {
           if (!isAdmin && !isOwner) throw const _Http(403, 'Akses ditolak.');
         } else {

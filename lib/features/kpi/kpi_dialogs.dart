@@ -8,6 +8,7 @@ import '../../core/utils/date_format_id.dart';
 import '../../core/widgets/form_widgets.dart';
 import '../../data/auth_repository.dart';
 import '../../data/employee_repository.dart';
+import '../../data/event_repository.dart';
 import '../../data/kpi_repository.dart';
 import 'kpi_kinds.dart';
 
@@ -106,15 +107,20 @@ Future<bool> showCreateAssignmentDialog({
   required BuildContext context,
   required EmployeeAccount target,
   required AuthUser user,
+  required String month,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
-    builder: (_) => _CreateAssignmentDialog(target: target, user: user),
+    builder: (_) => _CreateAssignmentDialog(
+      target: target,
+      user: user,
+      month: month,
+    ),
   );
   return ok == true;
 }
 
-/// Dialog admin: ubah nama indikator & target harian.
+/// Dialog admin: ubah nama indikator, perusahaan, & target harian.
 Future<bool> showEditAssignmentDialog({
   required BuildContext context,
   required KpiAssignment assignment,
@@ -126,6 +132,7 @@ Future<bool> showEditAssignmentDialog({
       target: null,
       existing: assignment,
       user: user,
+      month: '',
     ),
   );
   return ok == true;
@@ -135,10 +142,12 @@ class _CreateAssignmentDialog extends StatefulWidget {
   const _CreateAssignmentDialog({
     required this.target,
     required this.user,
+    required this.month,
     this.existing,
   });
   final EmployeeAccount? target;
   final AuthUser user;
+  final String month;
   final KpiAssignment? existing;
 
   @override
@@ -149,11 +158,18 @@ class _CreateAssignmentDialog extends StatefulWidget {
 class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
   final _title = TextEditingController();
   final _dailyTarget = TextEditingController();
+  final Map<String, TextEditingController> _targets = {};
   late String _kind;
   bool _saving = false;
   String? _error;
+  List<EventEntity> _entities = const [];
+  final Set<String> _selectedEntityIds = {};
+  bool _loadingEntities = true;
+  bool _didLoadEntities = false;
 
   bool get _isEdit => widget.existing != null;
+  bool get _canHaveMonthlyTarget =>
+      _kind == 'project' || _kind == 'monthly_target';
 
   static const _dailyPresets = <(String, int)>[
     ('Follow up', 5),
@@ -172,8 +188,35 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
       if (ex.dailyTarget != null) {
         _dailyTarget.text = formatNumber(ex.dailyTarget!);
       }
+      if (ex.entityId != null && ex.entityId!.isNotEmpty) {
+        _selectedEntityIds.add(ex.entityId!);
+      }
     } else {
       _kind = 'project';
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didLoadEntities) return;
+    _didLoadEntities = true;
+    _loadEntities();
+  }
+
+  Future<void> _loadEntities() async {
+    try {
+      final list =
+          await AppScope.of(context).events.fetchEntities(widget.user);
+      if (!mounted) return;
+      setState(() {
+        _entities = list.toList()
+          ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        _loadingEntities = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingEntities = false);
     }
   }
 
@@ -181,7 +224,24 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
   void dispose() {
     _title.dispose();
     _dailyTarget.dispose();
+    for (final c in _targets.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  TextEditingController _targetController(String key) =>
+      _targets.putIfAbsent(key, () => TextEditingController());
+
+  String _entityNameOf(String id) =>
+      _entities.where((e) => e.id == id).firstOrNull?.name ?? 'Perusahaan';
+
+  List<String?> get _targetEntityIds {
+    if (_selectedEntityIds.isEmpty) return [null];
+    return [
+      for (final e in _entities)
+        if (_selectedEntityIds.contains(e.id)) e.id,
+    ];
   }
 
   Future<void> _submit() async {
@@ -213,15 +273,34 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
           id: ex.id,
           title: title,
           dailyTarget: dailyTarget,
+          entityId: _selectedEntityIds.isEmpty ? null : _selectedEntityIds.first,
         );
       } else {
-        await deps.kpi.createAssignment(
-          actor: user,
-          username: widget.target!.username,
-          title: title,
-          kind: _kind,
-          dailyTarget: dailyTarget,
-        );
+        for (final eid in _targetEntityIds) {
+          final created = await deps.kpi.createAssignment(
+            actor: user,
+            username: widget.target!.username,
+            title: title,
+            kind: _kind,
+            dailyTarget: dailyTarget,
+            entityId: eid,
+          );
+          if (_canHaveMonthlyTarget) {
+            final target = parseRupiah(
+              _targetController(eid ?? '__umum__').text,
+            );
+            if (target > 0) {
+              await deps.kpi.addEntry(
+                actor: user,
+                assignmentId: created.id,
+                month: widget.month,
+                targetValue: target.toDouble(),
+                isTargetSet: true,
+                note: '__target__',
+              );
+            }
+          }
+        }
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -256,7 +335,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
         ],
       ),
       content: SizedBox(
-        width: 440,
+        width: 460,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -289,8 +368,9 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                     child: _kindOption(context, k),
                   ),
               ],
+              _buildEntitySection(context),
               if (_kind == 'daily_task') ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: 12),
                 TextField(
                   controller: _dailyTarget,
                   enabled: !_saving,
@@ -326,6 +406,10 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                   ),
                 ],
               ],
+              if (!_isEdit && _canHaveMonthlyTarget) ...[
+                const SizedBox(height: 12),
+                _buildMonthlyTargetSection(context),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 8),
                 FormErrorBanner(message: _error!),
@@ -340,7 +424,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
           child: const Text('Batal'),
         ),
         FilledButton(
-          onPressed: _saving ? null : _submit,
+          onPressed: (_saving || _loadingEntities) ? null : _submit,
           child: _saving
               ? const SizedBox(
                   width: 18,
@@ -352,6 +436,151 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                 )
               : const Text('Simpan'),
         ),
+      ],
+    );
+  }
+
+  Widget _buildEntitySection(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    if (_loadingEntities) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 10),
+            Text('Memuat daftar perusahaanâ€¦', style: textTheme.bodySmall),
+          ],
+        ),
+      );
+    }
+    if (_isEdit) {
+      final current = _selectedEntityIds.isEmpty ? '' : _selectedEntityIds.first;
+      final hasCurrent =
+          current.isEmpty || _entities.any((e) => e.id == current);
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: DropdownButtonFormField<String>(
+          initialValue: hasCurrent ? current : '',
+          decoration:
+              const InputDecoration(labelText: 'Perusahaan / Entitas'),
+          items: [
+            const DropdownMenuItem(
+              value: '',
+              child: Text('Umum (tanpa perusahaan)'),
+            ),
+            for (final e in _entities)
+              DropdownMenuItem(value: e.id, child: Text(e.name)),
+          ],
+          onChanged: _saving
+              ? null
+              : (v) {
+                  setState(() {
+                    _selectedEntityIds.clear();
+                    if (v != null && v.isNotEmpty) _selectedEntityIds.add(v);
+                  });
+                },
+        ),
+      );
+    }
+    final active = _entities.where((e) => e.active).toList();
+    if (active.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Text(
+          'Belum ada data perusahaan di Master Entitas. Indikator akan berlaku umum.',
+          style: textTheme.bodySmall,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Perusahaan / Entitas (opsional, bisa lebih dari satu)',
+            style: textTheme.labelMedium,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final e in active)
+                FilterChip(
+                  label: Text(e.name),
+                  selected: _selectedEntityIds.contains(e.id),
+                  onSelected: _saving
+                      ? null
+                      : (v) {
+                          setState(() {
+                            if (v) {
+                              _selectedEntityIds.add(e.id);
+                            } else {
+                              _selectedEntityIds.remove(e.id);
+                            }
+                          });
+                        },
+                ),
+            ],
+          ),
+          if (_selectedEntityIds.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Tanpa memilih = indikator umum (tidak terikat perusahaan).',
+                style: textTheme.bodySmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMonthlyTargetSection(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final ids = _targetEntityIds;
+    if (ids.length == 1 && ids.first == null) {
+      return TextField(
+        controller: _targetController('__umum__'),
+        enabled: !_saving,
+        keyboardType: TextInputType.number,
+        inputFormatters: [RupiahInputFormatter()],
+        decoration: const InputDecoration(
+          labelText: 'Target bulanan (opsional)',
+          prefixText: 'Rp ',
+          hintText: 'Mis. 100.000.000',
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Target bulanan per perusahaan (opsional)',
+          style: textTheme.labelMedium,
+        ),
+        const SizedBox(height: 8),
+        for (final eid in ids)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: TextField(
+              controller: _targetController(eid!),
+              enabled: !_saving,
+              keyboardType: TextInputType.number,
+              inputFormatters: [RupiahInputFormatter()],
+              decoration: InputDecoration(
+                labelText: 'Target ${_entityNameOf(eid)}',
+                prefixText: 'Rp ',
+                hintText: 'Mis. 100.000.000',
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -409,6 +638,178 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Dialog admin: set / ubah target bulanan untuk satu indikator pada bulan
+/// yang sedang dilihat.
+Future<bool> showMonthlyTargetDialog({
+  required BuildContext context,
+  required KpiAssignment assignment,
+  required String month,
+  required AuthUser user,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (_) => _MonthlyTargetDialog(
+      assignment: assignment,
+      month: month,
+      user: user,
+    ),
+  );
+  return ok == true;
+}
+
+class _MonthlyTargetDialog extends StatefulWidget {
+  const _MonthlyTargetDialog({
+    required this.assignment,
+    required this.month,
+    required this.user,
+  });
+  final KpiAssignment assignment;
+  final String month;
+  final AuthUser user;
+
+  @override
+  State<_MonthlyTargetDialog> createState() => _MonthlyTargetDialogState();
+}
+
+class _MonthlyTargetDialogState extends State<_MonthlyTargetDialog> {
+  final _target = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  KpiEntry? get _targetEntry =>
+      widget.assignment.entries.where((e) => e.note == '__target__').firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    final v = _targetEntry?.targetValue;
+    if (v != null) _target.text = formatNumber(v);
+  }
+
+  @override
+  void dispose() {
+    _target.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final text = _target.text.trim();
+    final existing = _targetEntry;
+    if (text.isEmpty && existing == null) {
+      setState(() => _error = 'Target bulanan wajib diisi.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      final user = widget.user;
+      if (text.isEmpty) {
+        // Kosongkan = hapus target bulan ini.
+        await deps.kpi.deleteEntry(actor: user, id: existing!.id);
+      } else {
+        final value = parseRupiah(text);
+        if (value <= 0) {
+          setState(() {
+            _saving = false;
+            _error = 'Target bulanan harus lebih dari 0.';
+          });
+          return;
+        }
+        await deps.kpi.addEntry(
+          actor: user,
+          assignmentId: widget.assignment.id,
+          month: widget.month,
+          targetValue: value.toDouble(),
+          isTargetSet: true,
+          note: '__target__',
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final entity = widget.assignment.entityName;
+    return AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
+      insetPadding: const EdgeInsets.all(20),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
+      contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Target Bulanan'),
+          const SizedBox(height: 3),
+          Text(
+            entity == null || entity.isEmpty
+                ? widget.assignment.title
+                : '${widget.assignment.title} â€¢ $entity',
+            style: textTheme.bodySmall,
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _target,
+              autofocus: true,
+              enabled: !_saving,
+              keyboardType: TextInputType.number,
+              inputFormatters: [RupiahInputFormatter()],
+              decoration: const InputDecoration(
+                labelText: 'Target bulan ini',
+                prefixText: 'Rp ',
+                hintText: 'Mis. 100.000.000',
+                helperText: 'Kosongkan lalu simpan untuk menghapus target bulan ini',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              FormErrorBanner(message: _error!),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('Simpan'),
+        ),
+      ],
     );
   }
 }
