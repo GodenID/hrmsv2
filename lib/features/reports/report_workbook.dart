@@ -6,8 +6,12 @@ import '../../core/utils/work_calendar.dart';
 import '../../data/attendance_repository.dart';
 import '../../data/employee_repository.dart';
 import '../../data/event_repository.dart';
+import '../../data/kpi_repository.dart';
 import '../../data/leave_repository.dart';
 import '../events/event_presentation.dart' show crewAttendanceDays;
+import '../kpi/kpi_format.dart';
+import '../kpi/kpi_kinds.dart';
+import '../kpi/kpi_metrics.dart';
 
 /// Jenis laporan yang bisa dipilih & diekspor.
 enum ReportKind {
@@ -15,6 +19,7 @@ enum ReportKind {
   attendance('Absensi'),
   events('Event'),
   requests('Pengajuan'),
+  kpi('KPI'),
   employees('Karyawan');
 
   const ReportKind(this.label);
@@ -701,5 +706,167 @@ ReportSheetData eventRecapSheet(
               : e.crew.map((m) => '${m.fullName} (${m.role.label})').join('; '),
         ],
     ],
+  );
+}
+
+
+bool _kpiEntryWithin(KpiEntry e, DateTime? start, DateTime? end) {
+  if (start == null && end == null) return true;
+  final d = WorkCalendar.dateOnly(e.entryDate ?? e.createdAt);
+  if (start != null && d.isBefore(WorkCalendar.dateOnly(start))) return false;
+  if (end != null && d.isAfter(WorkCalendar.dateOnly(end))) return false;
+  return true;
+}
+
+KpiAssignment _filteredKpiAssignment(
+  KpiAssignment a,
+  DateTime? start,
+  DateTime? end,
+) {
+  return KpiAssignment(
+    id: a.id,
+    username: a.username,
+    fullName: a.fullName,
+    title: a.title,
+    kind: a.kind,
+    dailyTarget: a.dailyTarget,
+    entityId: a.entityId,
+    entityName: a.entityName,
+    templateId: a.templateId,
+    createdBy: a.createdBy,
+    createdAt: a.createdAt,
+    entries: [
+      for (final e in a.entries)
+        if (_kpiEntryWithin(e, start, end)) e,
+    ],
+  );
+}
+
+/// Rekap KPI per karyawan per indikator (satu baris per indikator).
+ReportSheetData kpiRecapSheet(
+  List<KpiEmployeeOverview> employees, {
+  DateTime? start,
+  DateTime? end,
+}) {
+  final sorted = [...employees]
+    ..sort((a, b) => a.fullName.compareTo(b.fullName));
+  final rows = <List<Object?>>[];
+  for (final emp in sorted) {
+    for (final original in emp.assignments) {
+      final a = _filteredKpiAssignment(original, start, end);
+      final m = kpiMetricOf(a);
+      String targetStr = '—';
+      String actualStr = '—';
+      if (a.kind == 'project' || a.kind == 'monthly_target') {
+        targetStr = m.target > 0 ? formatRupiah(m.target) : '—';
+        actualStr = formatRupiah(m.actual);
+      } else if (a.kind == 'client' || a.kind == 'daily_task') {
+        targetStr = m.target > 0 ? formatNumber(m.target) : '—';
+        actualStr = formatNumber(m.actual);
+      } else if (a.kind == 'percent_admin') {
+        final v = a.entries.isNotEmpty ? a.entries.first.percentValue : null;
+        actualStr = v == null ? '—' : formatPercent(v);
+      } else {
+        actualStr = '${m.inputCount} catatan';
+      }
+      rows.add([
+        emp.fullName,
+        emp.username,
+        emp.divisionLabel,
+        a.entityName ?? 'Umum',
+        a.title,
+        kpiKindLabel(a.kind),
+        targetStr,
+        actualStr,
+        m.progress == null ? '—' : formatPercent(m.progress! * 100),
+        kpiStatusLabel(kpiStatusOf(a)),
+      ]);
+    }
+  }
+  return ReportSheetData(
+    title: 'KPI Rekap',
+    header: const [
+      'Nama',
+      'Username',
+      'Divisi',
+      'Perusahaan',
+      'Indikator',
+      'Tipe',
+      'Target',
+      'Realisasi',
+      'Pencapaian',
+      'Status',
+    ],
+    rows: rows,
+  );
+}
+
+/// Detail seluruh entri KPI yang masuk dalam periode.
+ReportSheetData kpiDetailSheet(
+  List<KpiEmployeeOverview> employees, {
+  DateTime? start,
+  DateTime? end,
+}) {
+  final sorted = [...employees]
+    ..sort((a, b) => a.fullName.compareTo(b.fullName));
+  final rows = <List<Object?>>[];
+  for (final emp in sorted) {
+    for (final a in emp.assignments) {
+      for (final e in a.entries) {
+        if (e.note == '__target__') continue;
+        if (!_kpiEntryWithin(e, start, end)) continue;
+        final d = e.entryDate ?? e.createdAt;
+        String uraian;
+        if (a.kind == 'project') {
+          uraian = e.projectName;
+        } else if (a.kind == 'client') {
+          uraian = e.clientName;
+        } else if (a.kind == 'percent_admin') {
+          uraian = 'Persentase keuntungan';
+        } else if (a.kind == 'daily_task') {
+          uraian = e.note.isEmpty ? 'Tugas harian' : e.note;
+        } else {
+          uraian = e.note;
+        }
+        rows.add([
+          _date(d),
+          emp.fullName,
+          emp.username,
+          a.entityName ?? 'Umum',
+          a.title,
+          kpiKindLabel(a.kind),
+          uraian.isEmpty ? '—' : uraian,
+          e.targetValue == null ? '—' : formatNumber(e.targetValue!),
+          e.actualValue == null ? '—' : formatNumber(e.actualValue!),
+          e.amount > 0 ? formatRupiah(e.amount) : '—',
+          e.percentValue == null ? '—' : formatPercent(e.percentValue!),
+          a.kind == 'daily_task'
+              ? (e.isDone ? 'Selesai' : 'Belum selesai')
+              : 'Tercatat',
+          e.createdBy,
+          _dateTime(e.createdAt),
+        ]);
+      }
+    }
+  }
+  return ReportSheetData(
+    title: 'KPI Detail',
+    header: const [
+      'Tanggal',
+      'Nama',
+      'Username',
+      'Perusahaan',
+      'Indikator',
+      'Tipe',
+      'Uraian',
+      'Target',
+      'Realisasi',
+      'Nominal',
+      'Persentase',
+      'Status',
+      'Diinput oleh',
+      'Waktu input',
+    ],
+    rows: rows,
   );
 }

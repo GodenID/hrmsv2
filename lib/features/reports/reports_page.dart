@@ -11,7 +11,9 @@ import '../../data/app_exception.dart';
 import '../../data/attendance_repository.dart';
 import '../../data/employee_repository.dart';
 import '../../data/event_repository.dart';
+import '../../data/kpi_repository.dart';
 import '../../data/leave_repository.dart';
+import '../kpi/kpi_metrics.dart';
 import 'report_export.dart';
 import 'report_workbook.dart';
 
@@ -40,6 +42,7 @@ class _ReportsPageState extends State<ReportsPage> {
   Map<String, List<OvertimeRequest>> _overtimes = {};
   List<CorrectionReviewItem>? _corrections;
   List<OutOfAreaReviewItem>? _outOfAreas;
+  List<KpiEmployeeOverview> _kpi = const [];
 
   bool _isLoading = true;
   String? _error;
@@ -52,6 +55,8 @@ class _ReportsPageState extends State<ReportsPage> {
       _kind == ReportKind.all || _kind == ReportKind.events;
   bool get _needsRequests =>
       _kind == ReportKind.all || _kind == ReportKind.requests;
+  bool get _needsKpi =>
+      _kind == ReportKind.all || _kind == ReportKind.kpi;
   bool get _needsEmployees => true;
 
   /// Rekap butuh cuti & lembur walau antrean persetujuan tidak dibutuhkan.
@@ -154,6 +159,23 @@ class _ReportsPageState extends State<ReportsPage> {
         ]);
       }
       if (!mounted) return;
+      List<KpiEmployeeOverview> kpi = const [];
+      if (_needsKpi) {
+        final kpiMonths = {
+          DateTime(_periodStart.year, _periodStart.month),
+          DateTime(_periodEnd.year, _periodEnd.month),
+        };
+        final parts = await Future.wait([
+          for (final m in kpiMonths)
+            deps.kpi.fetchOverview(
+              user,
+              month:
+                  '${m.year.toString().padLeft(4, '0')}-${m.month.toString().padLeft(2, '0')}',
+            ),
+        ]);
+        kpi = mergeKpiOverview(parts);
+      }
+      if (!mounted) return;
       setState(() {
         _attendance = attendance;
         _events = events;
@@ -161,6 +183,7 @@ class _ReportsPageState extends State<ReportsPage> {
         _overtimes = overtimes;
         _corrections = corrections;
         _outOfAreas = outOfAreas;
+        _kpi = kpi;
       });
     } on AppException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -308,6 +331,10 @@ class _ReportsPageState extends State<ReportsPage> {
         ),
       );
     }
+    if (_needsKpi) {
+      sheets.add(kpiRecapSheet(_kpi, start: _filterStart, end: _filterEnd));
+      sheets.add(kpiDetailSheet(_kpi, start: _filterStart, end: _filterEnd));
+    }
     return sheets;
   }
 
@@ -323,6 +350,7 @@ class _ReportsPageState extends State<ReportsPage> {
       ReportKind.attendance => 'absensi-$book',
       ReportKind.events => 'event-$month',
       ReportKind.requests => 'pengajuan-$book',
+      ReportKind.kpi => 'kpi-$book',
       ReportKind.employees => 'karyawan',
     };
     return 'Prasasti-Connect-Laporan-$kind.xlsx';
@@ -505,7 +533,8 @@ class _ReportsPageState extends State<ReportsPage> {
             ),
             if (_kind == ReportKind.all ||
                 _kind == ReportKind.attendance ||
-                _kind == ReportKind.requests) ...[
+                _kind == ReportKind.requests ||
+                _kind == ReportKind.kpi) ...[
               const SizedBox(height: AppSpacing.md),
               Row(
                 children: [

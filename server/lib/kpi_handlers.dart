@@ -519,6 +519,42 @@ Router kpiRouter(Db db, Config cfg) {
     }
   });
 
+  // Rekap KPI semua karyawan aktif untuk management.
+  r.get('/kpi/overview', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_canViewTeam(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final month = _monthStart((req.url.queryParameters['month'] ?? '').trim());
+      final emps = await db.pool.execute(Sql.named('''
+        SELECT u.username, u.full_name, u.division, u.position, d.label AS division_label
+        FROM users u
+        LEFT JOIN divisions d ON d.code = u.division
+        WHERE u.active = true
+        ORDER BY u.full_name ASC
+      '''));
+      final out = await db.pool.runTx((tx) async {
+        final list = <Map<String, dynamic>>[];
+        for (final row in emps) {
+          final m = row.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+          final username = (m['username'] ?? '').toString();
+          final assignments = await _assignmentsWithEntries(tx, username, month);
+          list.add({
+            'username': username,
+            'fullName': m['full_name'],
+            'division': m['division'],
+            'divisionLabel': m['division_label'] ?? m['division'],
+            'position': m['position'] ?? '',
+            'assignments': assignments,
+          });
+        }
+        return list;
+      });
+      return json({'month': _ym(month), 'employees': out});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
   r.post('/kpi/assignments', (Request req) async {
     try {
       final u = await me(req);
@@ -682,8 +718,8 @@ Router kpiRouter(Db db, Config cfg) {
           if (entryDate == null) throw const _Http(400, 'Tanggal wajib diisi.');
         } else {
           if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
-          if (isTargetSet && kind == 'project') {
-            // Target bulanan untuk indikator Closing Penjualan.
+          if (isTargetSet && (kind == 'project' || kind == 'client')) {
+            // Target bulanan untuk indikator Closing Penjualan / Client baru.
             if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa set target bulanan.');
             if (targetValue == null || targetValue <= 0) throw const _Http(400, 'Target bulanan wajib diisi.');
             await tx.execute(Sql.named("DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date AND note='__target__'"), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
@@ -694,6 +730,21 @@ Router kpiRouter(Db db, Config cfg) {
             if (clientName.isEmpty) throw const _Http(400, 'Nama client/area wajib diisi.');
           } else if (kind == 'note') {
             if (note.isEmpty) throw const _Http(400, 'Catatan wajib diisi.');
+          }
+        }
+
+        // Kunci pengisian untuk karyawan (non-admin): tugas harian hanya
+        // bisa diisi pada hari itu, dan KPI hanya untuk bulan berjalan.
+        // Hari yang terlewat tidak bisa ditambahkan lagi.
+        if (!isAdmin && !isTargetSet) {
+          final todayWib = dateOnly(nowWib());
+          final thisMonth = DateTime(todayWib.year, todayWib.month, 1);
+          if (kind == 'daily_task') {
+            if (entryDate == null || !dateOnly(entryDate).isAtSameMomentAs(todayWib)) {
+              throw const _Http(400, 'Tugas harian hanya bisa diisi pada hari itu dan tidak bisa ditambah setelah lewat.');
+            }
+          } else if (month != thisMonth) {
+            throw const _Http(400, 'KPI hanya bisa diisi untuk bulan berjalan.');
           }
         }
 
@@ -761,23 +812,12 @@ Router kpiRouter(Db db, Config cfg) {
       final u = await me(req);
       final rows = await db.pool.runTx((tx) async {
         final rs = await tx.execute(Sql.named('''
-          SELECT e.id, e.note, a.username, a.kind
-          FROM kpi_entries e JOIN kpi_assignments a ON a.id=e.assignment_id
-          WHERE e.id=@id::uuid
+          SELECT e.id FROM kpi_entries e WHERE e.id=@id::uuid
         '''), parameters: {'id': id});
         if (rs.isEmpty) return null;
-        final m = rs.first.toColumnMap();
-        final owner = (m['username'] ?? '').toString();
-        final kind = (m['kind'] ?? '').toString();
-        final note = (m['note'] ?? '').toString();
-        final isOwner = (u['username'] ?? '') == owner;
-        final isAdmin = _isSuperAdmin(u);
-        // Baris target bulanan (__target__) hanya bisa dihapus admin.
-        if (note == '__target__' && !isAdmin) throw const _Http(403, 'Akses ditolak.');
-        if (kind == 'percent_admin' || (kind == 'monthly_target' && !isOwner && isAdmin)) {
-          if (!isAdmin && !isOwner) throw const _Http(403, 'Akses ditolak.');
-        } else {
-          if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+        // Entri KPI tidak bisa diubah/dihapus oleh karyawan.
+        if (!_isSuperAdmin(u)) {
+          throw const _Http(403, 'Hanya admin yang dapat menghapus entri KPI.');
         }
         await tx.execute(Sql.named('DELETE FROM kpi_entries WHERE id=@id::uuid'), parameters: {'id': id});
         return true;

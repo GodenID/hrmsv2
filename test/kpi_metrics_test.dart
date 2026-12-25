@@ -1,0 +1,192 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:hrms_app/data/kpi_repository.dart';
+import 'package:hrms_app/features/kpi/kpi_format.dart';
+import 'package:hrms_app/features/kpi/kpi_metrics.dart';
+
+KpiAssignment _a({
+  String id = 'a1',
+  String kind = 'project',
+  String title = 'Indikator',
+  String? entityId,
+  String? entityName,
+  double? dailyTarget,
+  List<KpiEntry> entries = const [],
+}) =>
+    KpiAssignment(
+      id: id,
+      username: 'rani',
+      fullName: 'Rani',
+      title: title,
+      kind: kind,
+      dailyTarget: dailyTarget,
+      entityId: entityId,
+      entityName: entityName,
+      createdBy: 'goden',
+      createdAt: DateTime(2026, 12, 1),
+      entries: entries,
+    );
+
+KpiEntry _e(
+  String id, {
+  String note = '',
+  int amount = 0,
+  String projectName = '',
+  String clientName = '',
+  double? percent,
+  double? target,
+  double? actual,
+  DateTime? entryDate,
+  bool done = false,
+}) =>
+    KpiEntry(
+      id: id,
+      assignmentId: 'a1',
+      periodMonth: '2026-12',
+      projectName: projectName,
+      amount: amount,
+      clientName: clientName,
+      note: note,
+      percentValue: percent,
+      entryDate: entryDate,
+      targetValue: target,
+      actualValue: actual,
+      isDone: done,
+      createdBy: 'rani',
+      createdAt: DateTime(2026, 12, 26),
+    );
+
+void main() {
+  group('kpiMetricOf & status', () {
+    test('project tercapai saat total PO >= target', () {
+      final a = _a(entries: [
+        _e('t', note: '__target__', target: 100000000),
+        _e('1', projectName: 'PT A', amount: 45000000),
+        _e('2', projectName: 'PT B', amount: 55000000),
+      ]);
+      final m = kpiMetricOf(a);
+      expect(m.target, 100000000);
+      expect(m.actual, 100000000);
+      expect(m.progress, 1.0);
+      expect(m.inputCount, 2);
+      expect(kpiStatusOf(a), KpiStatus.achieved);
+      expect(kpiStatusLabel(kpiStatusOf(a)), 'Tercapai');
+    });
+
+    test('project kurang dari target', () {
+      final a = _a(entries: [
+        _e('t', note: '__target__', target: 100000000),
+        _e('1', projectName: 'PT A', amount: 30000000),
+      ]);
+      expect(kpiStatusOf(a), KpiStatus.belowTarget);
+      expect(kpiStatusLabel(kpiStatusOf(a)), 'Kurang');
+      expect(formatPercent(kpiMetricOf(a).progress! * 100), '30%');
+    });
+
+    test('belum ada input', () {
+      final a = _a(entries: [
+        _e('t', note: '__target__', target: 100000000),
+      ]);
+      expect(kpiStatusOf(a), KpiStatus.noInput);
+      expect(kpiStatusLabel(kpiStatusOf(a)), 'Belum ada input');
+    });
+
+    test('client baru dengan target bulanan', () {
+      final a = _a(kind: 'client', entries: [
+        _e('t', note: '__target__', target: 2),
+        _e('1', clientName: 'PT A'),
+      ]);
+      final m = kpiMetricOf(a);
+      expect(m.target, 2);
+      expect(m.actual, 1);
+      expect(m.inputCount, 1);
+      expect(kpiStatusOf(a), KpiStatus.belowTarget);
+    });
+
+    test('client baru tercapai', () {
+      final a = _a(kind: 'client', entries: [
+        _e('t', note: '__target__', target: 2),
+        _e('1', clientName: 'PT A'),
+        _e('2', clientName: 'PT B'),
+      ]);
+      expect(kpiMetricOf(a).actual, 2);
+      expect(kpiStatusOf(a), KpiStatus.achieved);
+    });
+
+    test('persentase admin status terisi', () {
+      final a = _a(kind: 'percent_admin', entries: [
+        _e('1', percent: 18.5),
+      ]);
+      expect(kpiMetricOf(a).actual, 18.5);
+      expect(kpiStatusOf(a), KpiStatus.filled);
+      expect(kpiStatusLabel(kpiStatusOf(a)), 'Terisi');
+    });
+
+    test('skor KPI: rata-rata indikator bertarget', () {
+      final list = [
+        _a(id: 'p', entries: [
+          _e('t1', note: '__target__', target: 100),
+          _e('e1', projectName: 'A', amount: 50),
+        ]),
+        _a(id: 'c', kind: 'client', entries: [
+          _e('t2', note: '__target__', target: 2),
+          _e('e2', clientName: 'B'),
+          _e('e3', clientName: 'C'),
+        ]),
+        _a(id: 'n', kind: 'note', entries: [_e('e4', note: 'Rapat')]),
+      ];
+      expect(kpiScoreOf(list), 75);
+      expect(kpiTargetCount(list), 2);
+      expect(kpiAchievedCount(list), 1);
+    });
+  });
+
+  group('mergeKpiOverview', () {
+    test('menggabungkan indikator & entri dari dua bulan tanpa duplikat', () {
+      final nov = [
+        KpiEmployeeOverview(
+          username: 'rani',
+          fullName: 'Rani',
+          division: 'bd',
+          divisionLabel: 'Business Development',
+          position: 'Staf',
+          assignments: [
+            _a(
+              id: 'a1',
+              entityId: 'c1',
+              entityName: 'Prasasti Selaras',
+              entries: [_e('e1', projectName: 'PT A', amount: 1000)],
+            ),
+          ],
+        ),
+      ];
+      final dec = [
+        KpiEmployeeOverview(
+          username: 'rani',
+          fullName: 'Rani',
+          division: 'bd',
+          divisionLabel: 'Business Development',
+          position: 'Staf',
+          assignments: [
+            _a(
+              id: 'a1',
+              entityId: 'c1',
+              entityName: 'Prasasti Selaras',
+              entries: [
+                _e('e2', projectName: 'PT B', amount: 2000),
+              ],
+            ),
+          ],
+        ),
+      ];
+      final merged = mergeKpiOverview([nov, dec]);
+      expect(merged, hasLength(1));
+      expect(merged.first.assignments, hasLength(1));
+      expect(merged.first.assignments.first.entries, hasLength(2));
+      expect(
+        merged.first.assignments.first.entries.map((e) => e.projectName),
+        ['PT A', 'PT B'],
+      );
+    });
+  });
+}

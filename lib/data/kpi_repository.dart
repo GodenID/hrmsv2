@@ -78,6 +78,24 @@ class KpiMonthData {
   final List<KpiAssignment> assignments;
 }
 
+/// Rekap KPI satu karyawan (untuk halaman rekap management & laporan).
+class KpiEmployeeOverview {
+  const KpiEmployeeOverview({
+    required this.username,
+    required this.fullName,
+    required this.division,
+    required this.divisionLabel,
+    required this.position,
+    required this.assignments,
+  });
+  final String username;
+  final String fullName;
+  final String division;
+  final String divisionLabel;
+  final String position;
+  final List<KpiAssignment> assignments;
+}
+
 /// Satu indikator di dalam template KPI.
 class KpiTemplateItem {
   const KpiTemplateItem({
@@ -162,6 +180,13 @@ class KpiDailyCompliance {
 abstract class KpiRepository {
   Future<KpiMonthData> fetchMine(AuthUser user, {required String month});
   Future<KpiMonthData> fetchForUser(AuthUser actor, {required String username, required String month});
+
+  /// Rekap semua karyawan aktif untuk satu bulan (management: Super Admin,
+  /// BOD, Manager).
+  Future<List<KpiEmployeeOverview>> fetchOverview(
+    AuthUser actor, {
+    required String month,
+  });
   Future<KpiAssignment> createAssignment({
     required AuthUser actor,
     required String username,
@@ -290,6 +315,30 @@ class ApiKpiRepository implements KpiRepository {
     final res = await _client.get(Uri.parse('$_base/kpi?username=${Uri.encodeQueryComponent(username)}&month=$month'), headers: await _h());
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
     return _monthData(res.body);
+  }
+
+  @override
+  Future<List<KpiEmployeeOverview>> fetchOverview(AuthUser actor, {required String month}) async {
+    final res = await _client.get(Uri.parse('$_base/kpi/overview?month=$month'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return [
+      for (final e in (m['employees'] as List? ?? []))
+        () {
+          final x = Map<String, dynamic>.from(e as Map);
+          return KpiEmployeeOverview(
+            username: (x['username'] ?? '').toString(),
+            fullName: (x['fullName'] ?? '').toString(),
+            division: (x['division'] ?? '').toString(),
+            divisionLabel: (x['divisionLabel'] ?? x['division'] ?? '').toString(),
+            position: (x['position'] ?? '').toString(),
+            assignments: [
+              for (final a in (x['assignments'] as List? ?? []))
+                _assignment(Map<String, dynamic>.from(a as Map)),
+            ],
+          );
+        }(),
+    ];
   }
 
   @override

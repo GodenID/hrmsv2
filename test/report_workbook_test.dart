@@ -4,6 +4,7 @@ import 'package:hrms_app/data/attendance_repository.dart';
 import 'package:hrms_app/data/auth_repository.dart';
 import 'package:hrms_app/data/employee_repository.dart';
 import 'package:hrms_app/data/event_repository.dart';
+import 'package:hrms_app/data/kpi_repository.dart';
 import 'package:hrms_app/data/leave_repository.dart';
 import 'package:hrms_app/features/reports/report_workbook.dart';
 
@@ -651,6 +652,133 @@ void main() {
       expect(sheet.rows.single[3], 'Lembur minggu');
       expect(sheet.rows.single[4], '—');
       expect(sheet.navyRows, {0});
+    });
+  });
+
+  group('sheet KPI', () {
+    KpiEntry entry(
+      String id, {
+      String note = '',
+      int amount = 0,
+      String projectName = '',
+      String clientName = '',
+      double? percent,
+      double? target,
+      double? actual,
+      DateTime? entryDate,
+      bool done = false,
+    }) =>
+        KpiEntry(
+          id: id,
+          assignmentId: 'a1',
+          periodMonth: '2026-12',
+          projectName: projectName,
+          amount: amount,
+          clientName: clientName,
+          note: note,
+          percentValue: percent,
+          entryDate: entryDate,
+          targetValue: target,
+          actualValue: actual,
+          isDone: done,
+          createdBy: 'rani',
+          createdAt: DateTime(2026, 12, 10, 9),
+        );
+
+    KpiEmployeeOverview overview() => KpiEmployeeOverview(
+          username: 'rani',
+          fullName: 'Rani Kusuma',
+          division: 'businessDevelopment',
+          divisionLabel: 'Business Development',
+          position: 'Staf',
+          assignments: [
+            KpiAssignment(
+              id: 'a1',
+              username: 'rani',
+              fullName: 'Rani Kusuma',
+              title: 'Closing penjualan',
+              kind: 'project',
+              entityId: 'c1',
+              entityName: 'Prasasti Selaras',
+              createdBy: 'goden',
+              createdAt: DateTime(2026, 12, 1),
+              entries: [
+                entry('t1', note: '__target__', target: 100000000),
+                entry('e1', projectName: 'PT Sinar Mas', amount: 45000000),
+              ],
+            ),
+            KpiAssignment(
+              id: 'a2',
+              username: 'rani',
+              fullName: 'Rani Kusuma',
+              title: 'Customer & area baru',
+              kind: 'client',
+              entityId: 'c2',
+              entityName: 'Mutiari Garden',
+              createdBy: 'goden',
+              createdAt: DateTime(2026, 12, 1),
+              entries: [
+                entry('t2', note: '__target__', target: 2),
+                entry('e2', clientName: 'PT Andalan'),
+                entry('e3', clientName: 'CV Karya'),
+              ],
+            ),
+            KpiAssignment(
+              id: 'a3',
+              username: 'rani',
+              fullName: 'Rani Kusuma',
+              title: 'Tingkat keuntungan',
+              kind: 'percent_admin',
+              createdBy: 'goden',
+              createdAt: DateTime(2026, 12, 1),
+              entries: [entry('e4', percent: 18.5)],
+            ),
+          ],
+        );
+
+    test('rekap KPI: target, realisasi, pencapaian, status per perusahaan', () {
+      final sheet = kpiRecapSheet([overview()]);
+      expect(sheet.title, 'KPI Rekap');
+      expect(sheet.header, contains('Perusahaan'));
+      expect(sheet.header, contains('Status'));
+      expect(sheet.rows, hasLength(3));
+      final closing = sheet.rows[0];
+      expect(closing[0], 'Rani Kusuma');
+      expect(closing[3], 'Prasasti Selaras');
+      expect(closing[5], 'Closing penjualan');
+      expect(closing[8], '45%');
+      expect(closing[9], 'Kurang');
+      final client = sheet.rows[1];
+      expect(client[3], 'Mutiari Garden');
+      expect(client[6], '2');
+      expect(client[7], '2');
+      expect(client[8], '100%');
+      expect(client[9], 'Tercapai');
+      final percent = sheet.rows[2];
+      expect(percent[7], '18,5%');
+      expect(percent[9], 'Terisi');
+    });
+
+    test('detail KPI: entri dengan nominal & client, baris target tidak ikut', () {
+      final sheet = kpiDetailSheet([overview()]);
+      expect(sheet.title, 'KPI Detail');
+      expect(sheet.rows, hasLength(4));
+      final project = sheet.rows[0];
+      expect(project[4], 'Closing penjualan');
+      expect(project[6], 'PT Sinar Mas');
+      expect(project[9], 'Rp 45.000.000');
+      final client = sheet.rows[1];
+      expect(client[6], 'PT Andalan');
+      expect(client[11], 'Tercatat');
+    });
+
+    test('filter periode: entri di luar periode tidak ikut', () {
+      final sheet = kpiDetailSheet(
+        [overview()],
+        start: DateTime(2027, 1, 1),
+        end: DateTime(2027, 1, 31),
+      );
+      expect(sheet.rows, isEmpty);
     });
   });
 

@@ -10,50 +10,15 @@ import '../../data/auth_repository.dart';
 import '../../data/employee_repository.dart';
 import '../../data/kpi_repository.dart';
 import '../../data/master_data.dart';
+import 'kpi_format.dart';
 import 'kpi_kinds.dart';
+
+export 'kpi_format.dart';
 
 const BorderRadius _dialogRadius = BorderRadius.all(Radius.circular(14));
 
 String _cleanError(Object e) =>
     e.toString().replaceFirst('Exception: ', '');
-
-int parseRupiah(String s) =>
-    int.tryParse(s.replaceAll('.', '').replaceAll(',', '').trim()) ?? 0;
-
-double? parseNumber(String s) {
-  final t = s.replaceAll('.', '').replaceAll(',', '.').trim();
-  if (t.isEmpty) return null;
-  return double.tryParse(t);
-}
-
-double? parseDecimal(String s) {
-  final t = s.replaceAll(',', '.').trim();
-  if (t.isEmpty) return null;
-  return double.tryParse(t);
-}
-
-String formatRupiah(num v) {
-  final s = v.round().toString();
-  final b = StringBuffer();
-  for (int i = 0; i < s.length; i++) {
-    final pos = s.length - i;
-    b.write(s[i]);
-    if (pos > 1 && pos % 3 == 1) b.write('.');
-  }
-  return 'Rp $b';
-}
-
-String formatNumber(double v) {
-  if (v % 1 == 0) return v.toInt().toString();
-  return v.toStringAsFixed(2);
-}
-
-/// Persentase format Indonesia: 18.5 -> "18,5%", 100 -> "100%".
-String formatPercent(double v) {
-  if (v % 1 == 0) return '${v.round()}%';
-  final s = v.toStringAsFixed(2).replaceAll('.', ',');
-  return '${s.replaceFirst(RegExp(r',?0+$'), '')}%';
-}
 
 /// Input angka rupiah: mengetik 100000000 -> tampil 100.000.000.
 class RupiahInputFormatter extends TextInputFormatter {
@@ -176,7 +141,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
 
   bool get _isEdit => widget.existing != null;
   bool get _canHaveMonthlyTarget =>
-      _kind == 'project' || _kind == 'monthly_target';
+      _kind == 'project' || _kind == 'client' || _kind == 'monthly_target';
 
   static const _dailyPresets = <(String, int)>[
     ('Follow up', 5),
@@ -574,16 +539,20 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
   Widget _buildMonthlyTargetSection(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final ids = _targetEntityIds;
+    final isCount = _kind == 'client';
+    final formatters = [
+      if (isCount) FilteringTextInputFormatter.digitsOnly else RupiahInputFormatter(),
+    ];
     if (ids.length == 1 && ids.first == null) {
       return TextField(
         controller: _targetController('__umum__'),
         enabled: !_saving,
         keyboardType: TextInputType.number,
-        inputFormatters: [RupiahInputFormatter()],
-        decoration: const InputDecoration(
+        inputFormatters: formatters,
+        decoration: InputDecoration(
           labelText: 'Target bulanan (opsional)',
-          prefixText: 'Rp ',
-          hintText: 'Mis. 100.000.000',
+          prefixText: isCount ? null : 'Rp ',
+          hintText: isCount ? 'Mis. 2' : 'Mis. 100.000.000',
         ),
       );
     }
@@ -602,11 +571,11 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
               controller: _targetController(eid!),
               enabled: !_saving,
               keyboardType: TextInputType.number,
-              inputFormatters: [RupiahInputFormatter()],
+              inputFormatters: formatters,
               decoration: InputDecoration(
                 labelText: 'Target ${_entityNameOf(eid)}',
-                prefixText: 'Rp ',
-                hintText: 'Mis. 100.000.000',
+                prefixText: isCount ? null : 'Rp ',
+                hintText: isCount ? 'Mis. 2' : 'Mis. 100.000.000',
               ),
             ),
           ),
@@ -771,6 +740,7 @@ class _MonthlyTargetDialogState extends State<_MonthlyTargetDialog> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final entity = widget.assignment.entityName;
+    final isCount = widget.assignment.kind == 'client';
     return AlertDialog(
       shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
       insetPadding: const EdgeInsets.all(20),
@@ -801,12 +771,18 @@ class _MonthlyTargetDialogState extends State<_MonthlyTargetDialog> {
               autofocus: true,
               enabled: !_saving,
               keyboardType: TextInputType.number,
-              inputFormatters: [RupiahInputFormatter()],
-              decoration: const InputDecoration(
-                labelText: 'Target bulan ini',
-                prefixText: 'Rp ',
-                hintText: 'Mis. 100.000.000',
-                helperText: 'Kosongkan lalu simpan untuk menghapus target bulan ini',
+              inputFormatters: [
+                isCount
+                    ? FilteringTextInputFormatter.digitsOnly
+                    : RupiahInputFormatter(),
+              ],
+              decoration: InputDecoration(
+                labelText:
+                    isCount ? 'Target client baru bulan ini' : 'Target bulan ini',
+                prefixText: isCount ? null : 'Rp ',
+                hintText: isCount ? 'Mis. 2' : 'Mis. 100.000.000',
+                helperText:
+                    'Kosongkan lalu simpan untuk menghapus target bulan ini',
               ),
             ),
             if (_error != null) ...[
@@ -892,8 +868,26 @@ class _EntryDialogState extends State<_EntryDialog> {
   void initState() {
     super.initState();
     final a = widget.assignment;
-    if (a.kind == 'daily_task' && a.dailyTarget != null) {
-      _target.text = formatNumber(a.dailyTarget!);
+    if (a.kind == 'daily_task') {
+      if (a.dailyTarget != null) {
+        _target.text = formatNumber(a.dailyTarget!);
+      }
+      // Prefill dari entri hari ini bila sudah pernah disimpan.
+      final today = DateTime.now();
+      for (final e in a.entries) {
+        final d = e.entryDate;
+        if (d != null &&
+            d.year == today.year &&
+            d.month == today.month &&
+            d.day == today.day) {
+          _note.text = e.note;
+          if (e.actualValue != null) {
+            _actual.text = formatNumber(e.actualValue!);
+          }
+          _done = e.isDone;
+          break;
+        }
+      }
     }
     if (a.kind == 'monthly_target') {
       final targetEntry = a.entries.where((e) => e.note == '__target__').firstOrNull;
@@ -1182,24 +1176,38 @@ class _EntryDialogState extends State<_EntryDialog> {
 
     if (kind == 'daily_task') {
       return [
-        Material(
-          color: context.surface,
-          borderRadius: BorderRadius.circular(6),
-          child: InkWell(
+        if (widget.isAdmin)
+          Material(
+            color: context.surface,
             borderRadius: BorderRadius.circular(6),
-            onTap: _saving ? null : _pickDate,
-            child: InputDecorator(
-              decoration: const InputDecoration(
-                labelText: 'Tanggal',
-                suffixIcon: Icon(Icons.calendar_today_outlined, size: 18),
-              ),
-              child: Text(
-                DateFormatId.longDate(_date),
-                style: textTheme.bodyMedium,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: _saving ? null : _pickDate,
+              child: InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: 'Tanggal',
+                  suffixIcon: Icon(Icons.calendar_today_outlined, size: 18),
+                ),
+                child: Text(
+                  DateFormatId.longDate(_date),
+                  style: textTheme.bodyMedium,
+                ),
               ),
             ),
+          )
+        else
+          Row(
+            children: [
+              Icon(Icons.lock_outline_rounded, size: 16, color: context.inkSecondary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Untuk hari ini, ${DateFormatId.longDate(_date)}. Tugas harian yang terlewat tidak bisa ditambah lagi.',
+                  style: textTheme.bodySmall,
+                ),
+              ),
+            ],
           ),
-        ),
         const SizedBox(height: 12),
         TextField(
           controller: _note,

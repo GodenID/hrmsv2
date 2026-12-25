@@ -15,6 +15,24 @@ class KpiKindStyle {
   final String addLabel;
 }
 
+/// Label pendek tipe indikator (tanpa BuildContext; untuk laporan).
+String kpiKindLabel(String kind) {
+  switch (kind) {
+    case 'project':
+      return 'Closing penjualan';
+    case 'client':
+      return 'Client / area baru';
+    case 'daily_task':
+      return 'Tugas harian';
+    case 'monthly_target':
+      return 'Target bulanan';
+    case 'percent_admin':
+      return 'Persentase';
+    default:
+      return 'Catatan bebas';
+  }
+}
+
 KpiKindStyle kpiKindStyle(BuildContext context, String kind) {
   switch (kind) {
     case 'project':

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/app_scope.dart';
@@ -14,6 +14,8 @@ import '../../data/employee_repository.dart';
 import '../../data/kpi_repository.dart';
 import 'kpi_dialogs.dart';
 import 'kpi_kinds.dart';
+import 'kpi_metrics.dart';
+import 'kpi_overview_page.dart';
 
 /// YYYY-MM-DD
 String kpiDateParam(DateTime d) =>
@@ -37,10 +39,13 @@ KpiEntry? kpiEntryForDate(KpiAssignment a, DateTime date) {
   return null;
 }
 
-/// Halaman KPI bulanan: form KPI harian, kalender status, ringkasan,
+/// Halaman Tugas Harian & KPI: form KPI harian, kalender status, ringkasan,
 /// dan indikator per perusahaan.
 class JobDeskPage extends StatefulWidget {
-  const JobDeskPage({super.key});
+  const JobDeskPage({super.key, this.initialUsername});
+
+  /// Khusus admin: langsung menampilkan KPI karyawan ini (dari Rekap KPI).
+  final String? initialUsername;
 
   @override
   State<JobDeskPage> createState() => _JobDeskPageState();
@@ -96,6 +101,10 @@ class _JobDeskPageState extends State<JobDeskPage> {
             (a, b) =>
                 a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()),
           );
+        final initial = widget.initialUsername;
+        _selectedEmployee ??= (initial == null || initial.isEmpty)
+            ? null
+            : _employees.where((e) => e.username == initial).firstOrNull;
         _selectedEmployee ??=
             _employees.where((e) => e.username == user.username).firstOrNull ??
                 (_employees.isNotEmpty ? _employees.first : null);
@@ -217,6 +226,12 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final user = SessionScope.userOf(context);
     final changed = await showKpiTemplateDialog(context: context, user: user);
     if (changed) _load(keepData: true);
+  }
+
+  void _openOverview() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const KpiOverviewPage()),
+    );
   }
 
   Future<void> _setMonthlyTarget(KpiAssignment a) async {
@@ -401,7 +416,18 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final showGroupHeader =
         groups.length > 1 || groups.any((g) => g.id != '__umum__');
     final today = WorkCalendar.dateOnly(DateTime.now());
-    final canFillDate = !_selectedDate.isAfter(today);
+    final isCurrentMonth = _month == kpiMonthParam(today);
+    // Karyawan (non-admin): hanya bisa mengisi tugas harian pada hari itu
+    // di bulan berjalan; hari/bulan yang terlewat terkunci.
+    final canFillDate = isAdmin
+        ? !_selectedDate.isAfter(today)
+        : (isCurrentMonth && WorkCalendar.isSameDay(_selectedDate, today));
+    final canEditMonth = isAdmin || isCurrentMonth;
+    final lockMessage = isAdmin
+        ? 'Belum bisa mengisi KPI untuk tanggal mendatang'
+        : (isCurrentMonth
+            ? 'Tugas harian hanya bisa diisi pada hari itu, tidak bisa ditambah setelah lewat'
+            : 'Bulan yang sudah lewat tidak bisa diisi lagi');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -416,8 +442,9 @@ class _JobDeskPageState extends State<JobDeskPage> {
             items: items,
             date: _selectedDate,
             canEdit: canFillDate,
+            lockMessage: lockMessage,
             isToday: WorkCalendar.isSameDay(_selectedDate, today),
-            onPickDate: _pickDailyDate,
+            onPickDate: isAdmin ? _pickDailyDate : null,
             onBackToToday: _goToTodayDate,
             onSaved: () => _load(keepData: true),
           ),
@@ -467,6 +494,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                   isAdmin: isAdmin,
                   isOwner:
                       a.username == SessionScope.userOf(context).username,
+                  canEditMonth: canEditMonth,
                   onAdd: () => _addEntry(a),
                   onEditAssignment: () => _editAssignment(a),
                   onSetTarget: () => _setMonthlyTarget(a),
@@ -569,18 +597,31 @@ class _JobDeskPageState extends State<JobDeskPage> {
               ),
             ),
             const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _openOverview,
+                  icon: const Icon(Icons.groups_2_outlined, size: 18),
+                  label: const Text('Rekap karyawan'),
                 ),
-                onPressed: _openTemplates,
-                icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
-                label: const Text('Template KPI'),
-              ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _openTemplates,
+                  icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+                  label: const Text('Template KPI'),
+                ),
+              ],
             ),
           ],
         ],
@@ -761,75 +802,58 @@ class _SummaryTiles extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progressList = <double>[];
     var closingTotal = 0;
     var hasProject = false;
     var clientCount = 0;
+    var clientTarget = 0.0;
     var hasClient = false;
     var dailyDone = 0;
     var dailyTotal = 0;
     double? percentValue;
 
     for (final a in assignments) {
-      final entries = a.entries;
+      final metric = kpiMetricOf(a);
       switch (a.kind) {
         case 'project':
           hasProject = true;
-          final targetEntry =
-              entries.where((e) => e.note == '__target__').firstOrNull;
-          final sum = entries
-              .where((e) => e.note != '__target__')
-              .fold<int>(0, (s, e) => s + e.amount);
-          closingTotal += sum;
-          final target = targetEntry?.targetValue ?? 0;
-          if (target > 0) progressList.add(sum / target);
+          closingTotal += metric.actual.round();
           break;
         case 'client':
           hasClient = true;
-          clientCount += entries.length;
+          clientCount += metric.inputCount;
+          clientTarget += metric.target;
           break;
         case 'percent_admin':
-          if (entries.isNotEmpty) percentValue = entries.first.percentValue;
+          if (a.entries.isNotEmpty) percentValue = a.entries.first.percentValue;
           break;
         case 'daily_task':
-          final target =
-              entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
-          final actual =
-              entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
-          if (target > 0) progressList.add(actual / target);
-          dailyTotal += entries.length;
-          dailyDone += entries.where((e) => e.isDone).length;
-          break;
-        case 'monthly_target':
-          final targetEntry =
-              entries.where((e) => e.note == '__target__').firstOrNull;
-          final progressEntries =
-              entries.where((e) => e.note != '__target__').toList();
-          final target = targetEntry?.targetValue ?? 0;
-          final actual = progressEntries.fold<double>(
-            0,
-            (s, e) => s + (e.actualValue ?? 0),
-          );
-          if (target > 0) progressList.add(actual / target);
+          dailyTotal += metric.inputCount;
+          dailyDone += a.entries.where((e) => e.isDone).length;
           break;
       }
     }
 
-    double? avgPct;
-    if (progressList.isNotEmpty) {
-      avgPct = progressList.reduce((a, b) => a + b) / progressList.length * 100;
-    }
+    final score = kpiScoreOf(assignments);
+    final targetCount = kpiTargetCount(assignments);
+    final achievedCount = kpiAchievedCount(assignments);
 
     final tiles = <Widget>[
       _StatTile(label: 'Indikator', value: '${assignments.length}'),
-      if (avgPct != null)
-        _StatTile(label: 'Progress', value: formatPercent(avgPct)),
+      if (score != null)
+        _StatTile(label: 'Skor KPI', value: formatPercent(score)),
+      if (targetCount > 0)
+        _StatTile(label: 'Tercapai', value: '$achievedCount/$targetCount'),
       if (hasProject)
         _StatTile(label: 'Total closing', value: formatRupiah(closingTotal)),
       if (hasClient)
-        _StatTile(label: 'Client baru', value: '$clientCount'),
+        _StatTile(
+          label: 'Client baru',
+          value: clientTarget > 0
+              ? '$clientCount/${formatNumber(clientTarget)}'
+              : '$clientCount',
+        ),
       if (dailyTotal > 0)
-        _StatTile(label: 'Tugas selesai', value: '$dailyDone/$dailyTotal'),
+        _StatTile(label: 'Tugas harian', value: '$dailyDone/$dailyTotal selesai'),
       if (percentValue != null)
         _StatTile(
           label: 'Keuntungan',
@@ -891,7 +915,7 @@ class _MiniStat extends StatelessWidget {
   }
 }
 
-/// Form "KPI hari ini": semua indikator tugas harian diisi sekaligus untuk
+/// Form "Tugas hari ini": semua indikator tugas harian diisi sekaligus untuk
 /// satu tanggal lalu disimpan dengan satu tombol.
 class _DailyFormCard extends StatefulWidget {
   const _DailyFormCard({
@@ -899,6 +923,7 @@ class _DailyFormCard extends StatefulWidget {
     required this.items,
     required this.date,
     required this.canEdit,
+    required this.lockMessage,
     required this.isToday,
     required this.onPickDate,
     required this.onBackToToday,
@@ -908,8 +933,9 @@ class _DailyFormCard extends StatefulWidget {
   final List<KpiAssignment> items;
   final DateTime date;
   final bool canEdit;
+  final String lockMessage;
   final bool isToday;
-  final VoidCallback onPickDate;
+  final VoidCallback? onPickDate;
   final VoidCallback onBackToToday;
   final Future<void> Function() onSaved;
 
@@ -1197,7 +1223,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
                   ],
                 ),
               ),
-              if (widget.canEdit)
+              if (widget.onPickDate != null)
                 IconButton(
                   tooltip: 'Pilih tanggal',
                   visualDensity: VisualDensity.compact,
@@ -1227,7 +1253,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Belum bisa mengisi KPI untuk tanggal mendatang',
+                widget.lockMessage,
                 style: textTheme.bodySmall?.copyWith(color: context.danger),
               ),
             ),
@@ -1576,30 +1602,22 @@ class _EntityGroupHeader extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     var currencyTarget = 0.0;
     var currencyActual = 0.0;
+    var clientTarget = 0.0;
+    var clientActual = 0.0;
     var countTarget = 0.0;
     var countActual = 0.0;
 
     for (final a in group.assignments) {
-      final entries = a.entries;
-      if (a.kind == 'project') {
-        final targetEntry =
-            entries.where((e) => e.note == '__target__').firstOrNull;
-        currencyTarget += targetEntry?.targetValue ?? 0;
-        currencyActual += entries
-            .where((e) => e.note != '__target__')
-            .fold<double>(0, (s, e) => s + e.amount);
-      } else if (a.kind == 'monthly_target') {
-        final targetEntry =
-            entries.where((e) => e.note == '__target__').firstOrNull;
-        currencyTarget += targetEntry?.targetValue ?? 0;
-        currencyActual += entries
-            .where((e) => e.note != '__target__')
-            .fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+      final m = kpiMetricOf(a);
+      if (a.kind == 'project' || a.kind == 'monthly_target') {
+        currencyTarget += m.target;
+        currencyActual += m.actual;
+      } else if (a.kind == 'client') {
+        clientTarget += m.target;
+        clientActual += m.actual;
       } else if (a.kind == 'daily_task') {
-        countTarget +=
-            entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
-        countActual +=
-            entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+        countTarget += m.target;
+        countActual += m.actual;
       }
     }
 
@@ -1673,6 +1691,32 @@ class _EntityGroupHeader extends StatelessWidget {
               ),
             ),
           ],
+          if (clientTarget > 0) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Client baru ${formatNumber(clientActual)} dari ${formatNumber(clientTarget)}',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: context.ink,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  formatPercent(clientActual / clientTarget * 100),
+                  style: textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: context.accentText,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            _ProgressBar(value: clientActual / clientTarget),
+          ],
           if (countTarget > 0) ...[
             const SizedBox(height: 12),
             Row(
@@ -1710,6 +1754,7 @@ class _AssignmentCard extends StatelessWidget {
     required this.assignment,
     required this.isAdmin,
     required this.isOwner,
+    required this.canEditMonth,
     required this.onAdd,
     required this.onEditAssignment,
     required this.onSetTarget,
@@ -1720,6 +1765,7 @@ class _AssignmentCard extends StatelessWidget {
   final KpiAssignment assignment;
   final bool isAdmin;
   final bool isOwner;
+  final bool canEditMonth;
   final VoidCallback onAdd;
   final VoidCallback onEditAssignment;
   final VoidCallback onSetTarget;
@@ -1728,11 +1774,14 @@ class _AssignmentCard extends StatelessWidget {
 
   bool get _canEdit {
     if (assignment.kind == 'percent_admin') return isAdmin;
-    return isOwner || isAdmin;
+    if (isAdmin) return true;
+    return isOwner && canEditMonth;
   }
 
   List<KpiEntry> get _visibleEntries {
-    if (assignment.kind == 'monthly_target' || assignment.kind == 'project') {
+    if (assignment.kind == 'monthly_target' ||
+        assignment.kind == 'project' ||
+        assignment.kind == 'client') {
       return assignment.entries.where((e) => e.note != '__target__').toList();
     }
     return assignment.entries;
@@ -1743,6 +1792,8 @@ class _AssignmentCard extends StatelessWidget {
     final style = kpiKindStyle(context, assignment.kind);
     final textTheme = Theme.of(context).textTheme;
     final visible = _visibleEntries;
+    final status = kpiStatusOf(assignment);
+    final statusColor = kpiStatusColor(context, status);
 
     return Container(
       decoration: BoxDecoration(
@@ -1791,6 +1842,27 @@ class _AssignmentCard extends StatelessWidget {
                             ? '${style.label} · target ${formatNumber(assignment.dailyTarget!)}/hari'
                             : style.label,
                         style: textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: statusColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            kpiStatusLabel(status),
+                            style: textTheme.bodySmall?.copyWith(
+                              color: statusColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1872,7 +1944,11 @@ class _AssignmentCard extends StatelessWidget {
                     ),
                   )
                 : Text(
-                    'Indikator ini diisi oleh admin / manajemen',
+                    assignment.kind == 'percent_admin'
+                        ? 'Indikator ini diisi oleh admin / manajemen'
+                        : (!canEditMonth
+                            ? 'Bulan yang sudah lewat tidak bisa diisi lagi'
+                            : 'Indikator ini diisi oleh admin / manajemen'),
                     style: textTheme.bodySmall,
                   ),
           ),
@@ -1884,6 +1960,8 @@ class _AssignmentCard extends StatelessWidget {
   Widget _metricBlock(BuildContext context) {
     final entries = assignment.entries;
     final textTheme = Theme.of(context).textTheme;
+    final metric = kpiMetricOf(assignment);
+    final target = metric.target;
     final figureStyle = textTheme.titleMedium?.copyWith(
       fontWeight: FontWeight.w600,
       fontSize: 24,
@@ -1892,14 +1970,22 @@ class _AssignmentCard extends StatelessWidget {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
+    Widget targetButton() =>
+        isAdmin ? _adminTargetButton(context, target > 0) : const SizedBox.shrink();
+
+    Widget percentPill(double pct) => Text(
+          formatPercent(pct * 100),
+          style: textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: context.accentText,
+          ),
+        );
+
     if (assignment.kind == 'project') {
-      final targetEntry =
-          entries.where((e) => e.note == '__target__').firstOrNull;
       final projectEntries =
           entries.where((e) => e.note != '__target__').toList();
       final total = projectEntries.fold<int>(0, (s, e) => s + e.amount);
-      final target = targetEntry?.targetValue ?? 0;
-      final pct = target > 0 ? total / target : null;
+      final pct = metric.progress;
       final remaining = target > 0
           ? (target - total).clamp(0, double.infinity).toDouble()
           : 0.0;
@@ -1934,13 +2020,7 @@ class _AssignmentCard extends StatelessWidget {
               ),
               if (pct != null) ...[
                 const SizedBox(width: 12),
-                Text(
-                  formatPercent(pct * 100),
-                  style: textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: context.accentText,
-                  ),
-                ),
+                percentPill(pct),
               ],
             ],
           ),
@@ -1966,21 +2046,66 @@ class _AssignmentCard extends StatelessWidget {
               ),
             ],
           ),
-          if (isAdmin) _adminTargetButton(context, target > 0),
+          targetButton(),
         ],
       );
     }
 
     if (assignment.kind == 'client') {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      final pct = metric.progress;
+      final actual = metric.actual.round();
+      final remaining = target > 0
+          ? (target - metric.actual).clamp(0, double.infinity).toDouble()
+          : 0.0;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('${entries.length}', style: figureStyle),
-          const SizedBox(width: 8),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 3),
-            child: Text('client / area baru', style: textTheme.bodySmall),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text('$actual', style: figureStyle),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      target > 0
+                          ? 'dari target ${formatNumber(target)} client/bulan'
+                          : 'client / area baru',
+                      style: textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              if (pct != null) ...[
+                const SizedBox(width: 12),
+                percentPill(pct),
+              ],
+            ],
           ),
+          if (pct != null) ...[
+            const SizedBox(height: 10),
+            _ProgressBar(value: pct),
+          ],
+          if (target > 0) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              children: [
+                _MiniStat(label: 'Target', value: formatNumber(target)),
+                _MiniStat(label: 'Tercapai', value: '$actual'),
+                _MiniStat(
+                  label: 'Sisa',
+                  value: formatNumber(remaining),
+                ),
+              ],
+            ),
+          ],
+          targetButton(),
         ],
       );
     }
@@ -2001,12 +2126,8 @@ class _AssignmentCard extends StatelessWidget {
     }
 
     if (assignment.kind == 'daily_task') {
-      final target =
-          entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
-      final actual =
-          entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
       final done = entries.where((e) => e.isDone).length;
-      final pct = target > 0 ? (actual / target) : null;
+      final pct = metric.progress;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2047,10 +2168,10 @@ class _AssignmentCard extends StatelessWidget {
           const SizedBox(height: 12),
           Wrap(
             children: [
-              _MiniStat(label: 'Total target', value: formatNumber(target)),
+              _MiniStat(label: 'Total target', value: formatNumber(metric.target)),
               _MiniStat(
                 label: 'Total realisasi',
-                value: formatNumber(actual),
+                value: formatNumber(metric.actual),
               ),
             ],
           ),
@@ -2059,16 +2180,8 @@ class _AssignmentCard extends StatelessWidget {
     }
 
     if (assignment.kind == 'monthly_target') {
-      final targetEntry =
-          entries.where((e) => e.note == '__target__').firstOrNull;
-      final progressEntries =
-          entries.where((e) => e.note != '__target__').toList();
-      final target = targetEntry?.targetValue ?? 0;
-      final actual = progressEntries.fold<double>(
-        0,
-        (s, e) => s + (e.actualValue ?? 0),
-      );
-      final pct = target > 0 ? (actual / target) : null;
+      final actual = metric.actual;
+      final pct = metric.progress;
       final remaining = target > 0
           ? (target - actual).clamp(0, double.infinity).toDouble()
           : 0.0;
@@ -2099,13 +2212,7 @@ class _AssignmentCard extends StatelessWidget {
               ),
               if (pct != null) ...[
                 const SizedBox(width: 12),
-                Text(
-                  formatPercent(pct * 100),
-                  style: textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: context.accentText,
-                  ),
-                ),
+                percentPill(pct),
               ],
             ],
           ),
@@ -2127,7 +2234,7 @@ class _AssignmentCard extends StatelessWidget {
               ),
             ],
           ),
-          if (isAdmin) _adminTargetButton(context, target > 0),
+          targetButton(),
         ],
       );
     }
@@ -2304,7 +2411,7 @@ class _AssignmentCard extends StatelessWidget {
             const SizedBox(width: 10),
             Padding(padding: const EdgeInsets.only(top: 2), child: trailing),
           ],
-          if (_canEdit)
+          if (isAdmin)
             SizedBox(
               width: 32,
               height: 32,
