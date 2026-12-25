@@ -376,7 +376,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final isAdmin = _isSuperAdmin;
     final data = _data;
     return PageScaffold(
-      title: 'KPI bulanan',
+      title: 'Tugas Harian & KPI',
       busy: _refreshing,
       onRefresh: () => _load(keepData: true),
       child: _loading
@@ -1037,7 +1037,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'KPI ${DateFormatId.dayMonthYear(widget.date)} tersimpan',
+            'Tugas ${DateFormatId.dayMonthYear(widget.date)} tersimpan',
           ),
         ),
       );
@@ -1170,7 +1170,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
                     Row(
                       children: [
                         Text(
-                          'KPI hari ini',
+                          'Tugas hari ini',
                           style: textTheme.titleMedium,
                         ),
                         const SizedBox(width: 8),
@@ -1250,7 +1250,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
                     ),
                   )
                 : const Icon(Icons.save_outlined, size: 18),
-            label: Text(_saving ? 'Menyimpan…' : 'Simpan KPI hari ini'),
+            label: Text(_saving ? 'Menyimpan…' : 'Simpan tugas hari ini'),
           ),
         ],
       ),
@@ -1482,7 +1482,7 @@ class _ComplianceCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Kepatuhan KPI harian', style: textTheme.titleMedium),
+                    Text('Kepatuhan tugas harian', style: textTheme.titleMedium),
                     const SizedBox(height: 2),
                     Text(
                       date == null

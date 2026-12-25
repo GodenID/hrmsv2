@@ -472,6 +472,8 @@ class AttendanceDay {
     this.leave,
     this.correction,
     this.outOfArea,
+    this.approvedCorrection,
+    this.approvedOutOfAreas = const [],
     this.overtime,
     this.overtimes = const [],
   });
@@ -494,6 +496,14 @@ class AttendanceDay {
 
   /// Pengajuan luar-area terakhir untuk tanggal ini, bila ada.
   final OutOfAreaRequest? outOfArea;
+
+  /// Koreksi absensi terakhir yang DISETUJUI pada tanggal ini (jamnya
+  /// menimpa absensi tercatat), bila ada.
+  final AttendanceCorrection? approvedCorrection;
+
+  /// Semua pengajuan luar area yang DISETUJUI pada tanggal ini (jamnya
+  /// menimpa absensi tercatat).
+  final List<OutOfAreaRequest> approvedOutOfAreas;
 
   /// Pengajuan lembur terakhir (menunggu/disetujui) untuk tanggal ini,
   /// bila ada.

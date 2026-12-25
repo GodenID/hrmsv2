@@ -307,20 +307,6 @@ class _ReportsPageState extends State<ReportsPage> {
           end: _filterEnd,
         ),
       );
-      sheets.add(
-        correctionSheet(
-          _corrections ?? const [],
-          start: _filterStart,
-          end: _filterEnd,
-        ),
-      );
-      sheets.add(
-        outOfAreaSheet(
-          _outOfAreas ?? const [],
-          start: _filterStart,
-          end: _filterEnd,
-        ),
-      );
     }
     return sheets;
   }

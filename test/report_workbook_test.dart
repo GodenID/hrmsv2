@@ -218,6 +218,130 @@ void main() {
         2: '#FCDCEA',
       });
     });
+
+    test('koreksi absensi disetujui masuk sheet Absensi (alasan & catatan)', () {
+      final day = DateTime(2026, 9, 28);
+      final sheet = attendanceSheet(
+        employees: [employee(username: 'budi', fullName: 'Budi')],
+        daysByUsername: {
+          'budi': [
+            AttendanceDay(
+              date: day,
+              status: AttendanceDayStatus.onTime,
+              clockIn: DateTime(2026, 9, 28, 8, 5),
+              clockOut: DateTime(2026, 9, 28, 17, 5),
+              approvedCorrection: AttendanceCorrection(
+                id: 'COR-1',
+                date: day,
+                clockIn: DateTime(2026, 9, 28, 8, 5),
+                clockOut: DateTime(2026, 9, 28, 17, 5),
+                reason: 'Lupa clock in',
+                status: RequestStatus.approved,
+                submittedAt: day,
+                reviewedBy: 'goden',
+                reviewerNote: 'Sudah dicek',
+              ),
+            ),
+          ],
+        },
+        overtimeByUser: const {},
+        start: day,
+        end: day,
+      );
+      final row = sheet.rows.single;
+      expect(row[14], 'Koreksi absensi');
+      expect(row[15], 'Lupa clock in');
+      expect(row[16], 'Sudah dicek');
+    });
+
+    test('luar area disetujui masuk sheet Absensi; yang ditolak tidak', () {
+      final day = DateTime(2026, 9, 28);
+      final approved = OutOfAreaRequest(
+        id: 'OOA-1',
+        date: day,
+        kind: OutOfAreaKind.clockIn,
+        requestedAt: DateTime(2026, 9, 28, 8),
+        latitude: -6.2,
+        longitude: 106.8,
+        nearestLocationName: 'Kantor Pusat',
+        distanceMeters: 420,
+        reason: 'Kunjungan client',
+        status: RequestStatus.approved,
+        submittedAt: day,
+        reviewedBy: 'goden',
+        reviewerNote: 'Oke',
+      );
+      final rejected = OutOfAreaRequest(
+        id: 'OOA-2',
+        date: day,
+        kind: OutOfAreaKind.clockOut,
+        requestedAt: DateTime(2026, 9, 28, 17),
+        latitude: -6.2,
+        longitude: 106.8,
+        nearestLocationName: 'Kantor Pusat',
+        distanceMeters: 500,
+        reason: 'Pulang cepat',
+        status: RequestStatus.rejected,
+        submittedAt: day,
+        reviewerNote: 'Tidak sesuai',
+      );
+      final sheet = attendanceSheet(
+        employees: [employee(username: 'budi', fullName: 'Budi')],
+        daysByUsername: {
+          'budi': [
+            AttendanceDay(
+              date: day,
+              status: AttendanceDayStatus.onTime,
+              clockIn: DateTime(2026, 9, 28, 8),
+              clockOut: DateTime(2026, 9, 28, 17, 30),
+              approvedOutOfAreas: [approved],
+              outOfArea: rejected,
+            ),
+          ],
+        },
+        overtimeByUser: const {},
+        start: day,
+        end: day,
+      );
+      final row = sheet.rows.single;
+      expect(row[6], '08:00');
+      expect(row[14], 'Luar area (Clock in)');
+      expect(row[15], 'Kunjungan client');
+      expect(row[16], 'Oke');
+    });
+
+    test('koreksi belum disetujui tidak masuk sheet Absensi', () {
+      final day = DateTime(2026, 9, 28);
+      final sheet = attendanceSheet(
+        employees: [employee(username: 'budi', fullName: 'Budi')],
+        daysByUsername: {
+          'budi': [
+            AttendanceDay(
+              date: day,
+              status: AttendanceDayStatus.onTime,
+              clockIn: DateTime(2026, 9, 28, 8, 5),
+              clockOut: DateTime(2026, 9, 28, 17, 5),
+              correction: AttendanceCorrection(
+                id: 'COR-2',
+                date: day,
+                clockIn: DateTime(2026, 9, 28, 8),
+                clockOut: DateTime(2026, 9, 28, 17),
+                reason: 'Koreksi masih menunggu',
+                status: RequestStatus.pending,
+                submittedAt: day,
+              ),
+            ),
+          ],
+        },
+        overtimeByUser: const {},
+        start: day,
+        end: day,
+      );
+      final row = sheet.rows.single;
+      expect(row[14], '—');
+      expect(row[15], '—');
+      expect(row[16], '—');
+    });
   });
 
   group('recap sheets', () {

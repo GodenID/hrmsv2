@@ -343,6 +343,13 @@ class ApiAttendanceRepository implements AttendanceRepository {
             outOfArea: _map(e)['outOfArea'] == null
                 ? null
                 : _ooa(_map(_map(e)['outOfArea'])),
+            approvedCorrection: _map(e)['approvedCorrection'] == null
+                ? null
+                : _correction(_map(_map(e)['approvedCorrection'])),
+            approvedOutOfAreas: [
+              for (final o in (_map(e)['approvedOutOfAreas'] as List? ?? []))
+                _ooa(_map(o)),
+            ],
             overtime: _map(e)['overtime'] == null
                 ? null
                 : _overtime(_map(_map(e)['overtime'])),

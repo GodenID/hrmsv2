@@ -242,6 +242,39 @@ ReportSheetData attendanceSheet({
         Duration.zero,
         (total, o) => total + o.duration,
       );
+      // Penyesuaian approved: koreksi absensi dan/atau absen luar area.
+      // Jam clock in/out di atas sudah versi yang menimpa absensi tercatat.
+      final adjustments = <String>[];
+      final reasons = <String>[];
+      final notes = <String>[];
+      final correctionCandidate = info?.correction;
+      final approvedCorrection = info?.approvedCorrection ??
+          (correctionCandidate != null &&
+                  correctionCandidate.status == RequestStatus.approved
+              ? correctionCandidate
+              : null);
+      if (approvedCorrection != null) {
+        adjustments.add('Koreksi absensi');
+        final reason = approvedCorrection.reason.trim();
+        if (reason.isNotEmpty) reasons.add(reason);
+        final note = (approvedCorrection.reviewerNote ?? '').trim();
+        if (note.isNotEmpty) notes.add(note);
+      }
+      final approvedOoas = <OutOfAreaRequest>[];
+      final infoOutOfArea = info?.outOfArea;
+      if (info != null) approvedOoas.addAll(info.approvedOutOfAreas);
+      if (approvedOoas.isEmpty &&
+          infoOutOfArea != null &&
+          infoOutOfArea.status == RequestStatus.approved) {
+        approvedOoas.add(infoOutOfArea);
+      }
+      for (final o in approvedOoas) {
+        adjustments.add('Luar area (${o.kind.label})');
+        final reason = o.reason.trim();
+        if (reason.isNotEmpty) reasons.add(reason);
+        final note = (o.reviewerNote ?? '').trim();
+        if (note.isNotEmpty) notes.add(note);
+      }
       rows.add([
         _date(day),
         e.fullName,
@@ -263,6 +296,9 @@ ReportSheetData attendanceSheet({
         overtimeMinutes == Duration.zero
             ? '—'
             : DateFormatId.duration(overtimeMinutes),
+        adjustments.isEmpty ? '—' : adjustments.join('; '),
+        reasons.isEmpty ? '—' : reasons.join('; '),
+        notes.isEmpty ? '—' : notes.join('; '),
       ]);
       day = DateTime(day.year, day.month, day.day + 1);
     }
@@ -284,6 +320,9 @@ ReportSheetData attendanceSheet({
       'Lembur',
       'Jam lembur',
       'Durasi lembur',
+      'Penyesuaian',
+      'Alasan',
+      'Catatan',
     ],
     rows: rows,
     highlightRows: highlight,
@@ -663,101 +702,4 @@ ReportSheetData eventRecapSheet(
         ],
     ],
   );
-}
-
-ReportSheetData correctionSheet(
-  List<CorrectionReviewItem> items, {
-  DateTime? start,
-  DateTime? end,
-}) {
-  final filtered = [
-    for (final i in items)
-      if (_inPeriodDate(i.correction.date, start, end)) i,
-  ]..sort((a, b) => b.correction.submittedAt.compareTo(a.correction.submittedAt));
-  return ReportSheetData(
-    title: 'Koreksi Absensi',
-    header: const [
-      'Nama',
-      'Username',
-      'Tanggal',
-      'Jam masuk (diajukan)',
-      'Jam pulang (diajukan)',
-      'Jam masuk (tercatat)',
-      'Jam pulang (tercatat)',
-      'Alasan/Catatan',
-      'Status',
-      'Diajukan',
-      'Diproses oleh',
-      'Catatan reviewer',
-    ],
-    rows: [
-      for (final i in filtered)
-        [
-          i.employee.fullName,
-          i.employee.username,
-          DateFormatId.dayMonthYear(i.correction.date),
-          DateFormatId.time(i.correction.clockIn),
-          DateFormatId.time(i.correction.clockOut),
-          i.recordedClockIn == null ? '-' : DateFormatId.time(i.recordedClockIn!),
-          i.recordedClockOut == null ? '-' : DateFormatId.time(i.recordedClockOut!),
-          i.correction.reason,
-          i.correction.status.label,
-          _dateTime(i.correction.submittedAt),
-          i.correction.reviewedBy ?? '-',
-          i.correction.reviewerNote ?? '-',
-        ],
-    ],
-  );
-}
-
-ReportSheetData outOfAreaSheet(
-  List<OutOfAreaReviewItem> items, {
-  DateTime? start,
-  DateTime? end,
-}) {
-  final filtered = [
-    for (final i in items)
-      if (_inPeriodDate(i.request.date, start, end)) i,
-  ]..sort((a, b) => b.request.submittedAt.compareTo(a.request.submittedAt));
-  return ReportSheetData(
-    title: 'Absen Luar Area',
-    header: const [
-      'Nama',
-      'Username',
-      'Tanggal',
-      'Jenis',
-      'Jam diminta',
-      'Lokasi terdekat',
-      'Jarak (m)',
-      'Alasan/Catatan',
-      'Status',
-      'Diajukan',
-      'Diproses oleh',
-      'Catatan reviewer',
-    ],
-    rows: [
-      for (final i in filtered)
-        [
-          i.employee.fullName,
-          i.employee.username,
-          DateFormatId.dayMonthYear(i.request.date),
-          i.request.kind.label,
-          DateFormatId.time(i.request.requestedAt),
-          i.request.nearestLocationName,
-          i.request.distanceMeters.round(),
-          i.request.reason,
-          i.request.status.label,
-          _dateTime(i.request.submittedAt),
-          i.request.reviewedBy ?? '-',
-          i.request.reviewerNote ?? '-',
-        ],
-    ],
-  );
-}
-
-bool _inPeriodDate(DateTime date, DateTime? start, DateTime? end) {
-  final d = DateTime(date.year, date.month, date.day);
-  if (start != null && d.isBefore(DateTime(start.year, start.month, start.day))) return false;
-  if (end != null && d.isAfter(DateTime(end.year, end.month, end.day))) return false;
-  return true;
 }

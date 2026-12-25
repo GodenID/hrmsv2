@@ -614,12 +614,35 @@ Router attendanceRouter(Db db, Config cfg) {
         return null;
       }
 
+      Map<String, dynamic>? latestApprovedOn(
+          List<Map<String, dynamic>> rows, DateTime date) {
+        final k = dayKey(date);
+        for (final m in rows) {
+          if (m['status'] != 'approved') continue;
+          if ((m['date'] as DateTime).toIso8601String().substring(0, 10) == k) {
+            return m;
+          }
+        }
+        return null;
+      }
+
       List<Map<String, dynamic>> allOn(
           List<Map<String, dynamic>> rows, DateTime date) {
         final k = dayKey(date);
         return [
           for (final m in rows)
             if ((m['date'] as DateTime).toIso8601String().substring(0, 10) == k)
+              m,
+        ];
+      }
+
+      List<Map<String, dynamic>> allApprovedOn(
+          List<Map<String, dynamic>> rows, DateTime date) {
+        final k = dayKey(date);
+        return [
+          for (final m in rows)
+            if (m['status'] == 'approved' &&
+                (m['date'] as DateTime).toIso8601String().substring(0, 10) == k)
               m,
         ];
       }
@@ -643,8 +666,10 @@ Router attendanceRouter(Db db, Config cfg) {
         final weekend = isWeekend(date);
         final lv = weekend ? null : leaveOn(date);
         final corrLatest = latestOn(corrRows, date);
+        final corrApproved = latestApprovedOn(corrRows, date);
         final otLatest = latestOn(otRows, date);
         final ooaLatest = latestOn(ooaRows, date);
+        final ooaApproved = allApprovedOn(ooaRows, date);
         final rows = await db.pool.runTx((tx) => tx.execute(Sql.named(
               'SELECT * FROM attendance_records WHERE user_id=@i::uuid AND date=@d',
             ), parameters: {'i': uid, 'd': date.toIso8601String().substring(0, 10)}));
@@ -712,6 +737,11 @@ Router attendanceRouter(Db db, Config cfg) {
             for (final m in allOn(otRows, date)) overtimeOut(m),
           ],
           'outOfArea': ooaLatest == null ? null : ooaJson(ooaLatest),
+          'approvedCorrection':
+              corrApproved == null ? null : correctionJson(corrApproved),
+          'approvedOutOfAreas': [
+            for (final m in ooaApproved) ooaJson(m),
+          ],
         });
       }
       return json({'days': out.reversed.toList()});
