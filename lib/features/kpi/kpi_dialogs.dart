@@ -109,9 +109,25 @@ Future<bool> showCreateAssignmentDialog({
   return ok == true;
 }
 
+/// Dialog admin: ubah nama indikator & target harian.
+Future<bool> showEditAssignmentDialog({
+  required BuildContext context,
+  required KpiAssignment assignment,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (_) => _CreateAssignmentDialog(
+      target: null,
+      existing: assignment,
+    ),
+  );
+  return ok == true;
+}
+
 class _CreateAssignmentDialog extends StatefulWidget {
-  const _CreateAssignmentDialog({required this.target});
-  final EmployeeAccount target;
+  const _CreateAssignmentDialog({required this.target, this.existing});
+  final EmployeeAccount? target;
+  final KpiAssignment? existing;
 
   @override
   State<_CreateAssignmentDialog> createState() =>
@@ -120,13 +136,39 @@ class _CreateAssignmentDialog extends StatefulWidget {
 
 class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
   final _title = TextEditingController();
-  String _kind = 'project';
+  final _dailyTarget = TextEditingController();
+  late String _kind;
   bool _saving = false;
   String? _error;
+
+  bool get _isEdit => widget.existing != null;
+
+  static const _dailyPresets = <(String, int)>[
+    ('Follow up', 5),
+    ('Presentasi', 2),
+    ('Penawaran', 1),
+    ('Meeting', 1),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final ex = widget.existing;
+    if (ex != null) {
+      _title.text = ex.title;
+      _kind = ex.kind;
+      if (ex.dailyTarget != null) {
+        _dailyTarget.text = formatNumber(ex.dailyTarget!);
+      }
+    } else {
+      _kind = 'project';
+    }
+  }
 
   @override
   void dispose() {
     _title.dispose();
+    _dailyTarget.dispose();
     super.dispose();
   }
 
@@ -136,6 +178,15 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
       setState(() => _error = 'Nama indikator wajib diisi.');
       return;
     }
+    final dailyTarget = _kind == 'daily_task'
+        ? double.tryParse(_dailyTarget.text.replaceAll('.', '').trim())
+        : null;
+    if (_kind == 'daily_task' &&
+        _dailyTarget.text.trim().isNotEmpty &&
+        (dailyTarget == null || dailyTarget <= 0)) {
+      setState(() => _error = 'Target harian harus lebih dari 0.');
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -143,12 +194,23 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
     try {
       final deps = AppScope.of(context);
       final user = SessionScope.userOf(context);
-      await deps.kpi.createAssignment(
-        actor: user,
-        username: widget.target.username,
-        title: title,
-        kind: _kind,
-      );
+      final ex = widget.existing;
+      if (ex != null) {
+        await deps.kpi.updateAssignment(
+          actor: user,
+          id: ex.id,
+          title: title,
+          dailyTarget: dailyTarget,
+        );
+      } else {
+        await deps.kpi.createAssignment(
+          actor: user,
+          username: widget.target!.username,
+          title: title,
+          kind: _kind,
+          dailyTarget: dailyTarget,
+        );
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
@@ -163,6 +225,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final targetName = widget.existing?.fullName ?? widget.target?.fullName ?? '';
     return AlertDialog(
       shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
       insetPadding: const EdgeInsets.all(20),
@@ -172,10 +235,10 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Tambah Indikator KPI'),
+          Text(_isEdit ? 'Ubah Indikator KPI' : 'Tambah Indikator KPI'),
           const SizedBox(height: 3),
           Text(
-            'Untuk ${widget.target.fullName}',
+            targetName.isEmpty ? '' : 'Untuk $targetName',
             style: textTheme.bodySmall,
           ),
         ],
@@ -197,16 +260,62 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                   hintText: 'Mis. Closing penjualan',
                 ),
               ),
-              const SizedBox(height: 16),
-              Text('Tipe indikator', style: textTheme.labelMedium),
-              const SizedBox(height: 8),
-              for (final k in kpiKinds)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _kindOption(context, k),
+              if (_isEdit) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Tipe: ${kpiKindStyle(context, _kind).label}',
+                  style: textTheme.bodySmall,
                 ),
-              if (_error != null) ...[
+              ],
+              if (!_isEdit) ...[
+                const SizedBox(height: 16),
+                Text('Tipe indikator', style: textTheme.labelMedium),
+                const SizedBox(height: 8),
+                for (final k in kpiKinds)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _kindOption(context, k),
+                  ),
+              ],
+              if (_kind == 'daily_task') ...[
                 const SizedBox(height: 4),
+                TextField(
+                  controller: _dailyTarget,
+                  enabled: !_saving,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Target harian (opsional)',
+                    hintText: 'Mis. 13',
+                    helperText: 'Acuan realisasi tiap hari, mis. 13 invoice/hari',
+                  ),
+                ),
+                if (!_isEdit) ...[
+                  const SizedBox(height: 8),
+                  Text('Template cepat:', style: textTheme.labelSmall),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final preset in _dailyPresets)
+                        ActionChip(
+                          label: Text('${preset.$1} ${preset.$2}x'),
+                          onPressed: _saving
+                              ? null
+                              : () {
+                                  setState(() {
+                                    _title.text = preset.$1;
+                                    _dailyTarget.text = '${preset.$2}';
+                                  });
+                                },
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
                 FormErrorBanner(message: _error!),
               ],
             ],
@@ -341,6 +450,9 @@ class _EntryDialogState extends State<_EntryDialog> {
   void initState() {
     super.initState();
     final a = widget.assignment;
+    if (a.kind == 'daily_task' && a.dailyTarget != null) {
+      _target.text = formatNumber(a.dailyTarget!);
+    }
     if (a.kind == 'monthly_target') {
       final targetEntry = a.entries.where((e) => e.note == '__target__').firstOrNull;
       if (targetEntry?.targetValue != null) {

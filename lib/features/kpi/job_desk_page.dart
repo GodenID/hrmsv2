@@ -1,10 +1,13 @@
 ﻿import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/app_scope.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/theme_colors.dart';
 import '../../core/utils/date_format_id.dart';
+import '../../core/utils/work_calendar.dart';
 import '../../core/widgets/brand_loading.dart';
+import '../../core/widgets/form_widgets.dart';
 import '../../core/widgets/page_scaffold.dart';
 import '../../core/widgets/panel.dart';
 import '../../data/auth_repository.dart';
@@ -13,8 +16,27 @@ import '../../data/kpi_repository.dart';
 import 'kpi_dialogs.dart';
 import 'kpi_kinds.dart';
 
-/// Halaman KPI Bulanan: ringkasan per bulan, indikator per karyawan,
-/// input harian/bulanan, target & progress.
+/// YYYY-MM-DD
+String kpiDateParam(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// YYYY-MM
+String kpiMonthParam(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}';
+
+/// Entri tugas harian untuk tanggal tertentu (jika ada).
+KpiEntry? kpiEntryForDate(KpiAssignment a, DateTime date) {
+  for (final e in a.entries) {
+    final d = e.entryDate;
+    if (d != null && d.year == date.year && d.month == date.month && d.day == date.day) {
+      return e;
+    }
+  }
+  return null;
+}
+
+/// Halaman KPI Bulanan: ringkasan per bulan, form KPI harian, kalender
+/// status pengisian, indikator per karyawan, target & progress.
 class JobDeskPage extends StatefulWidget {
   const JobDeskPage({super.key});
 
@@ -28,9 +50,11 @@ class _JobDeskPageState extends State<JobDeskPage> {
   String? _error;
   KpiMonthData? _data;
   late String _month; // YYYY-MM
+  late DateTime _selectedDate; // tanggal untuk form KPI Harian
   bool _didLoad = false;
   List<EmployeeAccount> _employees = const [];
   EmployeeAccount? _selectedEmployee;
+  KpiDailyCompliance? _dailyStatus;
 
   bool get _isSuperAdmin =>
       SessionScope.userOf(context).role == UserRole.superadmin;
@@ -39,8 +63,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
   void initState() {
     super.initState();
     final now = DateTime.now();
-    _month =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+    _month = kpiMonthParam(now);
+    _selectedDate = WorkCalendar.dateOnly(now);
   }
 
   @override
@@ -73,16 +97,26 @@ class _JobDeskPageState extends State<JobDeskPage> {
             _employees.where((e) => e.username == user.username).firstOrNull ??
                 (_employees.isNotEmpty ? _employees.first : null);
       }
-      final data = (_isSuperAdmin && _selectedEmployee != null)
-          ? await deps.kpi.fetchForUser(
+      final dataFuture = (_isSuperAdmin && _selectedEmployee != null)
+          ? deps.kpi.fetchForUser(
               user,
               username: _selectedEmployee!.username,
               month: _month,
             )
-          : await deps.kpi.fetchMine(user, month: _month);
+          : deps.kpi.fetchMine(user, month: _month);
+      final results = await Future.wait<Object?>([
+        dataFuture,
+        if (_isSuperAdmin)
+          deps.kpi.fetchDailyStatus(
+            user,
+            date: kpiDateParam(DateTime.now()),
+          ),
+      ]);
       if (!mounted) return;
       setState(() {
-        _data = data;
+        _data = results[0] as KpiMonthData;
+        _dailyStatus =
+            results.length > 1 ? results[1] as KpiDailyCompliance : null;
         _loading = false;
         _refreshing = false;
         _error = null;
@@ -109,8 +143,13 @@ class _JobDeskPageState extends State<JobDeskPage> {
       m += 12;
       y--;
     }
+    final now = DateTime.now();
+    final newMonth = '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
     setState(() {
-      _month = '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
+      _month = newMonth;
+      _selectedDate = newMonth == kpiMonthParam(now)
+          ? WorkCalendar.dateOnly(now)
+          : DateTime(y, m, 1);
     });
     _load(keepData: true);
   }
@@ -118,9 +157,42 @@ class _JobDeskPageState extends State<JobDeskPage> {
   void _goToCurrentMonth() {
     final now = DateTime.now();
     setState(() {
-      _month =
-          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+      _month = kpiMonthParam(now);
+      _selectedDate = WorkCalendar.dateOnly(now);
     });
+    _load(keepData: true);
+  }
+
+  Future<void> _pickDailyDate() async {
+    final now = WorkCalendar.dateOnly(DateTime.now());
+    final parts = _month.split('-');
+    final monthStart = DateTime(int.parse(parts[0]), int.parse(parts[1]), 1);
+    final monthEnd = DateTime(int.parse(parts[0]), int.parse(parts[1]) + 1, 0);
+    final firstDate = monthStart.isAfter(now) ? now : monthStart;
+    final lastDate = monthEnd.isAfter(now) ? now : monthEnd;
+    if (firstDate.isAfter(lastDate)) return;
+    var initial = _selectedDate;
+    if (initial.isBefore(firstDate)) initial = firstDate;
+    if (initial.isAfter(lastDate)) initial = lastDate;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: firstDate,
+      lastDate: lastDate,
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedDate = WorkCalendar.dateOnly(picked));
+    }
+  }
+
+  void _goToTodayDate() {
+    setState(() => _selectedDate = WorkCalendar.dateOnly(DateTime.now()));
+  }
+
+  void _selectEmployeeByUsername(String username) {
+    final found = _employees.where((e) => e.username == username).firstOrNull;
+    if (found == null) return;
+    setState(() => _selectedEmployee = found);
     _load(keepData: true);
   }
 
@@ -130,6 +202,11 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final created =
         await showCreateAssignmentDialog(context: context, target: target);
     if (created) _load(keepData: true);
+  }
+
+  Future<void> _editAssignment(KpiAssignment a) async {
+    final ok = await showEditAssignmentDialog(context: context, assignment: a);
+    if (ok) _load(keepData: true);
   }
 
   Future<void> _addEntry(KpiAssignment a) async {
@@ -184,6 +261,25 @@ class _JobDeskPageState extends State<JobDeskPage> {
     return '${DateFormatId.monthName(int.parse(p[1]))} ${p[0]}';
   }
 
+  List<KpiAssignment> _dailyItems(KpiMonthData? data) => [
+        for (final a in data?.assignments ?? const <KpiAssignment>[])
+          if (a.kind == 'daily_task') a,
+      ];
+
+  Map<DateTime, int> _dailyEntryDates(KpiMonthData? data) {
+    final out = <DateTime, int>{};
+    for (final a in data?.assignments ?? const <KpiAssignment>[]) {
+      if (a.kind != 'daily_task') continue;
+      for (final e in a.entries) {
+        final d = e.entryDate;
+        if (d == null) continue;
+        final key = WorkCalendar.dateOnly(d);
+        out[key] = (out[key] ?? 0) + 1;
+      }
+    }
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     final isAdmin = _isSuperAdmin;
@@ -199,35 +295,83 @@ class _JobDeskPageState extends State<JobDeskPage> {
             )
           : _error != null
               ? _ErrorPanel(message: _error!, onRetry: _load)
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildHero(context, isAdmin),
-                    const SizedBox(height: 16),
-                    if (data != null && data.assignments.isNotEmpty) ...[
-                      _SummaryTiles(assignments: data.assignments),
-                      const SizedBox(height: 24),
-                    ],
-                    _buildSectionHeader(context, isAdmin),
-                    const SizedBox(height: 12),
-                    if (data == null || data.assignments.isEmpty)
-                      _buildEmpty(context, isAdmin)
-                    else
-                      for (final a in data.assignments)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
-                          child: _AssignmentCard(
-                            assignment: a,
-                            isAdmin: isAdmin,
-                            isOwner: a.username ==
-                                SessionScope.userOf(context).username,
-                            onAdd: () => _addEntry(a),
-                            onDeleteEntry: _deleteEntry,
-                            onDeleteAssignment: () => _deleteAssignment(a),
-                          ),
-                        ),
-                  ],
-                ),
+              : _buildContent(context, isAdmin, data),
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    bool isAdmin,
+    KpiMonthData? data,
+  ) {
+    final items = _dailyItems(data);
+    final today = WorkCalendar.dateOnly(DateTime.now());
+    final canFillDate = !_selectedDate.isAfter(today);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHero(context, isAdmin),
+        const SizedBox(height: 16),
+        if (items.isNotEmpty) ...[
+          _DailyFormCard(
+            key: ValueKey(
+              'daily-$_month-${_selectedEmployee?.username ?? 'me'}',
+            ),
+            items: items,
+            date: _selectedDate,
+            canEdit: canFillDate,
+            isToday: WorkCalendar.isSameDay(_selectedDate, today),
+            onPickDate: _pickDailyDate,
+            onBackToToday: _goToTodayDate,
+            onSaved: () => _load(keepData: true),
+          ),
+          const SizedBox(height: 14),
+          _KpiCalendarCard(
+            month: DateTime(
+              int.parse(_month.split('-')[0]),
+              int.parse(_month.split('-')[1]),
+              1,
+            ),
+            dailyEntries: _dailyEntryDates(data),
+            selectedDate: _selectedDate,
+            today: today,
+            onSelectDate: (d) => setState(() => _selectedDate = d),
+          ),
+          const SizedBox(height: 14),
+        ],
+        if (isAdmin &&
+            _dailyStatus != null &&
+            _dailyStatus!.items.isNotEmpty) ...[
+          _ComplianceCard(
+            compliance: _dailyStatus!,
+            onSelectEmployee: _selectEmployeeByUsername,
+          ),
+          const SizedBox(height: 14),
+        ],
+        if (data != null && data.assignments.isNotEmpty) ...[
+          _SummaryTiles(assignments: data.assignments),
+          const SizedBox(height: 24),
+        ],
+        _buildSectionHeader(context, isAdmin),
+        const SizedBox(height: 12),
+        if (data == null || data.assignments.isEmpty)
+          _buildEmpty(context, isAdmin)
+        else
+          for (final a in data.assignments)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: _AssignmentCard(
+                assignment: a,
+                isAdmin: isAdmin,
+                isOwner: a.username == SessionScope.userOf(context).username,
+                onAdd: () => _addEntry(a),
+                onEditAssignment: () => _editAssignment(a),
+                onDeleteEntry: _deleteEntry,
+                onDeleteAssignment: () => _deleteAssignment(a),
+              ),
+            ),
+      ],
     );
   }
 
@@ -235,8 +379,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final user = SessionScope.userOf(context);
     final textTheme = Theme.of(context).textTheme;
     final now = DateTime.now();
-    final currentYm =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+    final currentYm = kpiMonthParam(now);
     final isCurrent = _month == currentYm;
 
     return Container(
@@ -804,12 +947,748 @@ class _MiniStat extends StatelessWidget {
   }
 }
 
+/// Form ringkas "KPI Hari Ini": semua indikator Tugas Harian milik
+/// karyawan, diisi sekaligus untuk satu tanggal lalu disimpan sekaligus.
+class _DailyFormCard extends StatefulWidget {
+  const _DailyFormCard({
+    super.key,
+    required this.items,
+    required this.date,
+    required this.canEdit,
+    required this.isToday,
+    required this.onPickDate,
+    required this.onBackToToday,
+    required this.onSaved,
+  });
+
+  final List<KpiAssignment> items;
+  final DateTime date;
+  final bool canEdit;
+  final bool isToday;
+  final VoidCallback onPickDate;
+  final VoidCallback onBackToToday;
+  final Future<void> Function() onSaved;
+
+  @override
+  State<_DailyFormCard> createState() => _DailyFormCardState();
+}
+
+class _DailyFormCardState extends State<_DailyFormCard> {
+  final Map<String, TextEditingController> _controllers = {};
+  final Map<String, bool> _done = {};
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncFromWidget();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DailyFormCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.date != widget.date ||
+        _signature(oldWidget.items, oldWidget.date) !=
+            _signature(widget.items, widget.date)) {
+      _syncFromWidget();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _signature(List<KpiAssignment> items, DateTime date) {
+    final parts = <String>[];
+    for (final a in items) {
+      final e = kpiEntryForDate(a, date);
+      parts.add(
+        '${a.id}:${a.title}:${a.dailyTarget}:${e?.id}:${e?.actualValue}:${e?.isDone}:${e?.targetValue}',
+      );
+    }
+    return parts.join('|');
+  }
+
+  void _syncFromWidget() {
+    final ids = widget.items.map((e) => e.id).toSet();
+    final removed = _controllers.keys.where((k) => !ids.contains(k)).toList();
+    for (final id in removed) {
+      _controllers.remove(id)?.dispose();
+      _done.remove(id);
+    }
+    for (final a in widget.items) {
+      final entry = kpiEntryForDate(a, widget.date);
+      final ctrl = _controllers.putIfAbsent(a.id, () => TextEditingController());
+      final v = entry?.actualValue;
+      ctrl.text = v == null ? '' : formatNumber(v);
+      _done[a.id] = entry?.isDone ?? false;
+    }
+    _error = null;
+  }
+
+  double _targetFor(KpiAssignment a) {
+    if (a.dailyTarget != null && a.dailyTarget! > 0) return a.dailyTarget!;
+    final e = kpiEntryForDate(a, widget.date);
+    return e?.targetValue ?? 0;
+  }
+
+  Future<void> _save() async {
+    final toSave = <KpiAssignment>[];
+    for (final a in widget.items) {
+      final target = _targetFor(a);
+      final text = _controllers[a.id]?.text.trim() ?? '';
+      if (target > 0) {
+        if (text.isEmpty) continue;
+      } else {
+        if (_done[a.id] != true) continue;
+      }
+      toSave.add(a);
+    }
+    if (toSave.isEmpty) {
+      setState(() => _error = 'Isi minimal satu indikator terlebih dahulu.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      final user = SessionScope.userOf(context);
+      final dateParam = kpiDateParam(widget.date);
+      final monthParam = kpiMonthParam(widget.date);
+      for (final a in toSave) {
+        final existing = kpiEntryForDate(a, widget.date);
+        final target = _targetFor(a);
+        final actual = target > 0
+            ? double.tryParse(
+                (_controllers[a.id]?.text ?? '')
+                    .replaceAll('.', '')
+                    .replaceAll(',', '.')
+                    .trim(),
+              )
+            : null;
+        final done =
+            target > 0 ? ((actual ?? 0) >= target) : (_done[a.id] ?? false);
+        await deps.kpi.addEntry(
+          actor: user,
+          assignmentId: a.id,
+          month: monthParam,
+          note: existing?.note ?? '',
+          entryDate: dateParam,
+          targetValue: target > 0 ? target : null,
+          actualValue: target > 0 ? actual : existing?.actualValue,
+          isDone: done,
+        );
+      }
+      if (!mounted) return;
+      setState(() => _saving = false);
+      await widget.onSaved();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'KPI ${DateFormatId.dayMonthYear(widget.date)} tersimpan.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Widget _buildRow(BuildContext context, KpiAssignment a) {
+    final style = kpiKindStyle(context, a.kind);
+    final textTheme = Theme.of(context).textTheme;
+    final ctrl = _controllers[a.id]!;
+    final target = _targetFor(a);
+    final hasTarget = target > 0;
+    final actual = hasTarget
+        ? double.tryParse(
+            ctrl.text.replaceAll('.', '').replaceAll(',', '.').trim(),
+          )
+        : null;
+    final achieved = hasTarget && actual != null && actual >= target;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: context.surfaceMuted,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: style.background,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(style.icon, size: 17, color: style.color),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  a.title,
+                  style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  hasTarget
+                      ? (achieved
+                          ? 'Target ${formatNumber(target)} • Tercapai'
+                          : 'Target ${formatNumber(target)}')
+                      : 'Centang bila selesai',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: achieved ? context.success : context.inkSecondary,
+                    fontWeight: achieved ? FontWeight.w600 : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (hasTarget)
+            SizedBox(
+              width: 84,
+              child: TextField(
+                controller: ctrl,
+                enabled: widget.canEdit && !_saving,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                textAlign: TextAlign.center,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: 'Hasil',
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                ),
+              ),
+            )
+          else
+            Checkbox(
+              value: _done[a.id] ?? false,
+              onChanged: widget.canEdit && !_saving
+                  ? (v) => setState(() => _done[a.id] = v == true)
+                  : null,
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final filledCount = widget.items
+        .where((a) => kpiEntryForDate(a, widget.date) != null)
+        .length;
+    final allFilled =
+        widget.items.isNotEmpty && filledCount == widget.items.length;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A101828),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: context.accentSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.today_rounded,
+                  size: 20,
+                  color: context.accentText,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'KPI Hari Ini',
+                            style: textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: allFilled
+                                ? context.successSubtle
+                                : context.warningSubtle,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            allFilled
+                                ? 'Tersimpan'
+                                : (filledCount > 0
+                                    ? '$filledCount/${widget.items.length} terisi'
+                                    : 'Belum diisi'),
+                            style: TextStyle(
+                              color: allFilled
+                                  ? context.success
+                                  : context.warning,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(DateFormatId.longDate(widget.date),
+                        style: textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              if (widget.canEdit)
+                IconButton(
+                  tooltip: 'Pilih tanggal',
+                  onPressed: _saving ? null : widget.onPickDate,
+                  icon: Icon(
+                    Icons.event_outlined,
+                    size: 20,
+                    color: context.inkSecondary,
+                  ),
+                ),
+            ],
+          ),
+          if (!widget.isToday)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: widget.onBackToToday,
+                icon: const Icon(Icons.today_rounded, size: 16),
+                label: const Text('Kembali ke hari ini'),
+              ),
+            ),
+          if (!widget.canEdit)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                'Belum bisa mengisi KPI untuk tanggal mendatang.',
+                style: textTheme.bodySmall?.copyWith(color: context.danger),
+              ),
+            ),
+          const SizedBox(height: 6),
+          for (final a in widget.items) _buildRow(context, a),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            FormErrorBanner(message: _error!),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: (_saving || !widget.canEdit) ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.save_outlined, size: 18),
+              label: Text(_saving ? 'Menyimpan…' : 'Simpan KPI Hari Ini'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Kalender kecil status pengisian KPI harian dalam satu bulan.
+class _KpiCalendarCard extends StatelessWidget {
+  const _KpiCalendarCard({
+    required this.month,
+    required this.dailyEntries,
+    required this.selectedDate,
+    required this.today,
+    required this.onSelectDate,
+  });
+
+  final DateTime month; // tanggal 1
+  final Map<DateTime, int> dailyEntries;
+  final DateTime selectedDate;
+  final DateTime today;
+  final ValueChanged<DateTime> onSelectDate;
+
+  static const _weekdays = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+
+  @override
+  Widget build(BuildContext context) {
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final leading = month.weekday - 1; // Senin = 0
+    final totalCells = ((leading + daysInMonth) / 7).ceil() * 7;
+
+    final rows = <Widget>[];
+    for (var rowStart = 0; rowStart < totalCells; rowStart += 7) {
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(top: rowStart == 0 ? 0 : 6),
+          child: Row(
+            children: [
+              for (var i = rowStart; i < rowStart + 7; i++) ...[
+                if (i > rowStart) const SizedBox(width: 6),
+                Expanded(child: _cell(context, i - leading, daysInMonth)),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.border),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.calendar_month_outlined,
+                size: 18,
+                color: context.inkSecondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Status Pengisian Harian',
+                  style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              _LegendDot(color: context.success, label: 'Terisi'),
+              const SizedBox(width: 10),
+              _LegendDot(color: context.danger, label: 'Terlewat'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      _weekdays[i],
+                      style: textTheme.labelSmall?.copyWith(
+                        fontSize: 10.5,
+                        letterSpacing: 0.3,
+                        color: i >= 5
+                            ? context.inkTertiary
+                            : context.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ...rows,
+          const SizedBox(height: 10),
+          Text(
+            'Ketuk tanggal untuk melihat / mengisi KPI hari tersebut.',
+            style: textTheme.bodySmall?.copyWith(fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(BuildContext context, int dayOffset, int daysInMonth) {
+    if (dayOffset < 0 || dayOffset >= daysInMonth) {
+      return const SizedBox(height: 38);
+    }
+    final date = DateTime(month.year, month.month, dayOffset + 1);
+    final isFuture = date.isAfter(today);
+    final isWeekend = WorkCalendar.isWeekend(date);
+    final filled = dailyEntries[date] != null;
+    final isToday = WorkCalendar.isSameDay(date, today);
+    final selected = WorkCalendar.isSameDay(date, selectedDate);
+
+    Color bg;
+    Color fg;
+    String statusLabel;
+    if (filled) {
+      bg = context.successSubtle;
+      fg = context.success;
+      statusLabel = 'terisi';
+    } else if (isFuture || isWeekend) {
+      bg = context.surfaceMuted;
+      fg = context.inkTertiary;
+      statusLabel = isFuture ? 'mendatang' : 'libur';
+    } else if (isToday) {
+      bg = context.warningSubtle;
+      fg = context.warning;
+      statusLabel = 'belum diisi';
+    } else {
+      bg = context.dangerSubtle;
+      fg = context.danger;
+      statusLabel = 'terlewat';
+    }
+
+    return Semantics(
+      button: !isFuture,
+      label: '${date.day} ${DateFormatId.monthName(date.month)}, $statusLabel',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: isFuture ? null : () => onSelectDate(date),
+        child: Container(
+          height: 38,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected
+                  ? context.accentText
+                  : (isToday
+                      ? context.accentText.withValues(alpha: 0.5)
+                      : Colors.transparent),
+              width: selected ? 2 : 1,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                '${date.day}',
+                style: TextStyle(
+                  color: fg,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  height: 1.1,
+                ),
+              ),
+              if (filled)
+                Container(
+                  width: 4,
+                  height: 4,
+                  margin: const EdgeInsets.only(top: 3),
+                  decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.color, required this.label});
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11)),
+      ],
+    );
+  }
+}
+
+/// Kepatuhan pengisian KPI harian karyawan (khusus admin).
+class _ComplianceCard extends StatelessWidget {
+  const _ComplianceCard({
+    required this.compliance,
+    required this.onSelectEmployee,
+  });
+  final KpiDailyCompliance compliance;
+  final void Function(String username) onSelectEmployee;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = compliance.items;
+    final complete = items.where((e) => e.isComplete).length;
+    final date = DateTime.tryParse(compliance.date);
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.border),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: context.accentSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.fact_check_outlined,
+                  size: 20,
+                  color: context.accentText,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Kepatuhan KPI Harian',
+                      style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      date == null
+                          ? 'Hari ini'
+                          : 'Hari ini, ${DateFormatId.dayMonthYear(date)} • ketuk nama untuk lihat KPI',
+                      style: textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: complete == items.length
+                      ? context.successSubtle
+                      : context.warningSubtle,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$complete/${items.length}',
+                  style: textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: complete == items.length
+                        ? context.success
+                        : context.warning,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final it in items)
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => onSelectEmployee(it.username),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: it.isComplete
+                            ? context.successSubtle
+                            : context.warningSubtle,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        it.isComplete
+                            ? Icons.check_rounded
+                            : Icons.priority_high_rounded,
+                        size: 15,
+                        color: it.isComplete ? context.success : context.warning,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        it.fullName,
+                        style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      it.isComplete ? 'Sudah' : '${it.filled}/${it.total}',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: it.isComplete ? context.success : context.warning,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: context.inkTertiary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _AssignmentCard extends StatelessWidget {
   const _AssignmentCard({
     required this.assignment,
     required this.isAdmin,
     required this.isOwner,
     required this.onAdd,
+    required this.onEditAssignment,
     required this.onDeleteEntry,
     required this.onDeleteAssignment,
   });
@@ -818,6 +1697,7 @@ class _AssignmentCard extends StatelessWidget {
   final bool isAdmin;
   final bool isOwner;
   final VoidCallback onAdd;
+  final VoidCallback onEditAssignment;
   final void Function(KpiEntry) onDeleteEntry;
   final VoidCallback onDeleteAssignment;
 
@@ -882,27 +1762,65 @@ class _AssignmentCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: style.background,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          style.label,
-                          style: TextStyle(
-                            color: style.color,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: style.background,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              style.label,
+                              style: TextStyle(
+                                color: style.color,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
-                        ),
+                          if (assignment.kind == 'daily_task' &&
+                              assignment.dailyTarget != null &&
+                              assignment.dailyTarget! > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.surfaceMuted,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                'Target ${formatNumber(assignment.dailyTarget!)}/hari',
+                                style: TextStyle(
+                                  color: context.inkSecondary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
+                if (isAdmin)
+                  IconButton(
+                    tooltip: 'Ubah indikator',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onEditAssignment,
+                    icon: Icon(
+                      Icons.edit_outlined,
+                      size: 20,
+                      color: context.inkSecondary,
+                    ),
+                  ),
                 if (isAdmin)
                   IconButton(
                     tooltip: 'Hapus indikator',
@@ -941,8 +1859,7 @@ class _AssignmentCard extends StatelessWidget {
                 ],
               ),
             ),
-            for (final e in visible)
-              _entryRow(context, e, style),
+            for (final e in visible) _entryRow(context, e, style),
             const SizedBox(height: 6),
           ] else
             Padding(
@@ -1137,8 +2054,9 @@ class _AssignmentCard extends StatelessWidget {
         (s, e) => s + (e.actualValue ?? 0),
       );
       final pct = target > 0 ? (actual / target) : null;
-      final remaining =
-          target > 0 ? (target - actual).clamp(0, double.infinity).toDouble() : 0.0;
+      final remaining = target > 0
+          ? (target - actual).clamp(0, double.infinity).toDouble()
+          : 0.0;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

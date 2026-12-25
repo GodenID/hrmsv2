@@ -69,7 +69,7 @@ Router kpiRouter(Db db, Config cfg) {
 
   Future<List<Map<String, dynamic>>> _assignmentsWithEntries(TxSession tx, String username, DateTime monthStart) async {
     final as = await tx.execute(Sql.named('''
-      SELECT a.id, a.username, a.title, a.kind, a.created_by, a.created_at, u.full_name
+      SELECT a.id, a.username, a.title, a.kind, a.created_by, a.created_at, a.daily_target, u.full_name
       FROM kpi_assignments a
       JOIN users u ON u.username = a.username
       WHERE a.username = @u
@@ -91,6 +91,7 @@ Router kpiRouter(Db db, Config cfg) {
         'fullName': a['full_name'],
         'title': a['title'],
         'kind': a['kind'],
+        'dailyTarget': _num(a['daily_target']),
         'createdBy': a['created_by'],
         'createdAt': isoUtc(a['created_at'] as DateTime),
         'entries': entries,
@@ -98,6 +99,41 @@ Router kpiRouter(Db db, Config cfg) {
     }
     return out;
   }
+
+  r.get('/kpi/daily-status', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_canViewTeam(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final dateStr = (req.url.queryParameters['date'] ?? '').trim();
+      final d = dateStr.isEmpty ? DateTime.now() : (DateTime.tryParse(dateStr) ?? DateTime.now());
+      final dateIso = '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final rows = await db.pool.execute(Sql.named('''
+        SELECT u.username, u.full_name,
+               COUNT(DISTINCT a.id) AS total,
+               COUNT(DISTINCT CASE WHEN e.id IS NOT NULL THEN a.id END) AS filled
+        FROM users u
+        JOIN kpi_assignments a ON a.username = u.username AND a.kind = 'daily_task'
+        LEFT JOIN kpi_entries e ON e.assignment_id = a.id AND e.entry_date = @d::date
+        WHERE u.active = true
+        GROUP BY u.username, u.full_name
+        ORDER BY u.full_name ASC
+      '''), parameters: {'d': dateIso});
+      return json({
+        'date': dateIso,
+        'items': [
+          for (final row in rows)
+            {
+              'username': row.toColumnMap()['username'],
+              'fullName': row.toColumnMap()['full_name'],
+              'total': (row.toColumnMap()['total'] as num?)?.toInt() ?? 0,
+              'filled': (row.toColumnMap()['filled'] as num?)?.toInt() ?? 0,
+            }
+        ],
+      });
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
 
   r.get('/kpi/mine', (Request req) async {
     try {
@@ -132,23 +168,70 @@ Router kpiRouter(Db db, Config cfg) {
       final username = (body['username'] as String? ?? '').trim();
       final title = (body['title'] as String? ?? '').trim();
       final kind = (body['kind'] as String? ?? '').trim();
+      final dailyTarget = body['dailyTarget'] == null ? null : double.tryParse('${body['dailyTarget']}');
       const allowed = {'project', 'client', 'percent_admin', 'note', 'daily_task', 'monthly_target'};
       if (username.isEmpty || title.isEmpty || !allowed.contains(kind)) {
         return json({'error': 'Data KPI tidak lengkap.'}, status: 400);
       }
+      if (dailyTarget != null && dailyTarget < 0) {
+        return json({'error': 'Target harian tidak valid.'}, status: 400);
+      }
       final rs = await db.pool.execute(Sql.named('''
-        INSERT INTO kpi_assignments(username, title, kind, created_by)
-        SELECT @u, @t, @k, @by
+        INSERT INTO kpi_assignments(username, title, kind, created_by, daily_target)
+        SELECT @u, @t, @k, @by, @dt
         WHERE EXISTS (SELECT 1 FROM users WHERE username=@u)
-        RETURNING id, username, title, kind, created_by, created_at
-      '''), parameters: {'u': username, 't': title, 'k': kind, 'by': u['username']});
+        RETURNING id, username, title, kind, daily_target, created_by, created_at
+      '''), parameters: {
+        'u': username,
+        't': title,
+        'k': kind,
+        'by': u['username'],
+        'dt': kind == 'daily_task' ? dailyTarget : null,
+      });
       if (rs.isEmpty) return json({'error': 'User tidak ditemukan.'}, status: 404);
+      final a = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+      return json({
+        'id': (a['id'] as Object).toString(),
+        'username': a['username'],
+        'fullName': a['full_name'],
+        'title': a['title'],
+        'kind': a['kind'],
+        'dailyTarget': _num(a['daily_target']),
+        'createdBy': a['created_by'],
+        'createdAt': isoUtc(a['created_at'] as DateTime),
+        'entries': [],
+      });
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.put('/kpi/assignments/<id>', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      final title = (body['title'] as String? ?? '').trim();
+      final dailyTarget = body['dailyTarget'] == null ? null : double.tryParse('${body['dailyTarget']}');
+      if (title.isEmpty) return json({'error': 'Nama indikator wajib diisi.'}, status: 400);
+      if (dailyTarget != null && dailyTarget < 0) {
+        return json({'error': 'Target harian tidak valid.'}, status: 400);
+      }
+      final rs = await db.pool.execute(Sql.named('''
+        UPDATE kpi_assignments
+        SET title = @t,
+            daily_target = CASE WHEN kind = 'daily_task' THEN @dt ELSE daily_target END
+        WHERE id = @id::uuid
+        RETURNING id, username, title, kind, daily_target, created_by, created_at
+      '''), parameters: {'id': id, 't': title, 'dt': dailyTarget});
+      if (rs.isEmpty) return json({'error': 'KPI tidak ditemukan.'}, status: 404);
       final a = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
       return json({
         'id': (a['id'] as Object).toString(),
         'username': a['username'],
         'title': a['title'],
         'kind': a['kind'],
+        'dailyTarget': _num(a['daily_target']),
         'createdBy': a['created_by'],
         'createdAt': isoUtc(a['created_at'] as DateTime),
         'entries': [],
@@ -230,6 +313,33 @@ Router kpiRouter(Db db, Config cfg) {
         final periodMonth = (kind == 'daily_task' && entryDate != null)
             ? DateTime(entryDate.year, entryDate.month, 1)
             : month;
+
+        if (kind == 'daily_task') {
+          // Satu entri per hari per indikator: simpan ulang = memperbarui.
+          final existing = await tx.execute(Sql.named('''
+            SELECT id FROM kpi_entries
+            WHERE assignment_id = @aid::uuid AND entry_date = @ed::date
+            ORDER BY created_at ASC LIMIT 1
+          '''), parameters: {'aid': assignmentId, 'ed': entryDate!.toIso8601String().substring(0, 10)});
+          if (existing.isNotEmpty) {
+            final eid = (existing.first.toColumnMap()['id'] as Object).toString();
+            final rs = await tx.execute(Sql.named('''
+              UPDATE kpi_entries
+              SET period_month = @m::date, note = @note, target_value = @tv,
+                  actual_value = @av, is_done = @done
+              WHERE id = @eid::uuid
+              RETURNING *
+            '''), parameters: {
+              'eid': eid,
+              'm': periodMonth.toIso8601String().substring(0, 10),
+              'note': note,
+              'tv': targetValue,
+              'av': actualValue,
+              'done': isDone,
+            });
+            return _entryJson(rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v)));
+          }
+        }
 
         final rs = await tx.execute(Sql.named('''
           INSERT INTO kpi_entries(assignment_id, period_month, project_name, amount, client_name, note, percent_value, created_by, entry_date, target_value, actual_value, is_done)

@@ -46,6 +46,7 @@ class KpiAssignment {
     required this.fullName,
     required this.title,
     required this.kind,
+    this.dailyTarget,
     required this.createdBy,
     required this.createdAt,
     required this.entries,
@@ -54,7 +55,8 @@ class KpiAssignment {
   final String username;
   final String fullName;
   final String title;
-  final String kind; // project|client|percent_admin|note
+  final String kind; // project|client|percent_admin|note|daily_task|monthly_target
+  final double? dailyTarget;
   final String createdBy;
   final DateTime createdAt;
   final List<KpiEntry> entries;
@@ -66,11 +68,45 @@ class KpiMonthData {
   final List<KpiAssignment> assignments;
 }
 
+/// Ringkasan kepatuhan isi KPI harian per karyawan (untuk admin).
+class KpiDailyComplianceItem {
+  const KpiDailyComplianceItem({
+    required this.username,
+    required this.fullName,
+    required this.total,
+    required this.filled,
+  });
+  final String username;
+  final String fullName;
+  final int total;
+  final int filled;
+  bool get isComplete => total > 0 && filled >= total;
+}
+
+class KpiDailyCompliance {
+  const KpiDailyCompliance({required this.date, required this.items});
+  final String date;
+  final List<KpiDailyComplianceItem> items;
+}
+
 abstract class KpiRepository {
   Future<KpiMonthData> fetchMine(AuthUser user, {required String month});
   Future<KpiMonthData> fetchForUser(AuthUser actor, {required String username, required String month});
-  Future<KpiAssignment> createAssignment({required AuthUser actor, required String username, required String title, required String kind});
+  Future<KpiAssignment> createAssignment({
+    required AuthUser actor,
+    required String username,
+    required String title,
+    required String kind,
+    double? dailyTarget,
+  });
+  Future<KpiAssignment> updateAssignment({
+    required AuthUser actor,
+    required String id,
+    required String title,
+    double? dailyTarget,
+  });
   Future<void> deleteAssignment({required AuthUser actor, required String id});
+  Future<KpiDailyCompliance> fetchDailyStatus(AuthUser actor, {required String date});
   Future<KpiEntry> addEntry({
     required AuthUser actor,
     required String assignmentId,
@@ -133,6 +169,7 @@ class ApiKpiRepository implements KpiRepository {
         fullName: (m['fullName'] ?? '').toString(),
         title: (m['title'] ?? '').toString(),
         kind: (m['kind'] ?? '').toString(),
+        dailyTarget: (m['dailyTarget'] as num?)?.toDouble(),
         createdBy: (m['createdBy'] ?? '').toString(),
         createdAt: apiDateTime(m['createdAt']),
         entries: [for (final e in (m['entries'] as List? ?? [])) _entry(Map<String, dynamic>.from(e as Map))],
@@ -161,8 +198,15 @@ class ApiKpiRepository implements KpiRepository {
   }
 
   @override
-  Future<KpiAssignment> createAssignment({required AuthUser actor, required String username, required String title, required String kind}) async {
-    final res = await _client.post(Uri.parse('$_base/kpi/assignments'), headers: await _h(), body: jsonEncode({'username': username, 'title': title, 'kind': kind}));
+  Future<KpiAssignment> createAssignment({required AuthUser actor, required String username, required String title, required String kind, double? dailyTarget}) async {
+    final res = await _client.post(Uri.parse('$_base/kpi/assignments'), headers: await _h(), body: jsonEncode({'username': username, 'title': title, 'kind': kind, 'dailyTarget': dailyTarget}));
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _assignment(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<KpiAssignment> updateAssignment({required AuthUser actor, required String id, required String title, double? dailyTarget}) async {
+    final res = await _client.put(Uri.parse('$_base/kpi/assignments/$id'), headers: await _h(), body: jsonEncode({'title': title, 'dailyTarget': dailyTarget}));
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
     return _assignment(jsonDecode(res.body) as Map<String, dynamic>);
   }
@@ -171,6 +215,28 @@ class ApiKpiRepository implements KpiRepository {
   Future<void> deleteAssignment({required AuthUser actor, required String id}) async {
     final res = await _client.delete(Uri.parse('$_base/kpi/assignments/$id'), headers: await _h());
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+
+  @override
+  Future<KpiDailyCompliance> fetchDailyStatus(AuthUser actor, {required String date}) async {
+    final res = await _client.get(Uri.parse('$_base/kpi/daily-status?date=$date'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return KpiDailyCompliance(
+      date: (m['date'] ?? date).toString(),
+      items: [
+        for (final e in (m['items'] as List? ?? []))
+          () {
+            final x = Map<String, dynamic>.from(e as Map);
+            return KpiDailyComplianceItem(
+              username: (x['username'] ?? '').toString(),
+              fullName: (x['fullName'] ?? '').toString(),
+              total: (x['total'] as num?)?.toInt() ?? 0,
+              filled: (x['filled'] as num?)?.toInt() ?? 0,
+            );
+          }(),
+      ],
+    );
   }
 
   @override
