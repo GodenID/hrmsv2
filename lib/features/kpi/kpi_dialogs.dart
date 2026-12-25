@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/app_scope.dart';
@@ -8,7 +8,6 @@ import '../../core/utils/date_format_id.dart';
 import '../../core/widgets/form_widgets.dart';
 import '../../data/auth_repository.dart';
 import '../../data/employee_repository.dart';
-import '../../data/event_repository.dart';
 import '../../data/kpi_repository.dart';
 import 'kpi_kinds.dart';
 
@@ -162,7 +161,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
   late String _kind;
   bool _saving = false;
   String? _error;
-  List<EventEntity> _entities = const [];
+  List<KpiCompany> _companies = const [];
   final Set<String> _selectedEntityIds = {};
   bool _loadingEntities = true;
   bool _didLoadEntities = false;
@@ -206,11 +205,10 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
 
   Future<void> _loadEntities() async {
     try {
-      final list =
-          await AppScope.of(context).events.fetchEntities(widget.user);
+      final list = await AppScope.of(context).kpi.fetchCompanies(widget.user);
       if (!mounted) return;
       setState(() {
-        _entities = list.toList()
+        _companies = list.toList()
           ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
         _loadingEntities = false;
       });
@@ -234,12 +232,12 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
       _targets.putIfAbsent(key, () => TextEditingController());
 
   String _entityNameOf(String id) =>
-      _entities.where((e) => e.id == id).firstOrNull?.name ?? 'Perusahaan';
+      _companies.where((e) => e.id == id).firstOrNull?.name ?? 'Perusahaan';
 
   List<String?> get _targetEntityIds {
     if (_selectedEntityIds.isEmpty) return [null];
     return [
-      for (final e in _entities)
+      for (final e in _companies)
         if (_selectedEntityIds.contains(e.id)) e.id,
     ];
   }
@@ -320,6 +318,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
     return AlertDialog(
       shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
       insetPadding: const EdgeInsets.all(20),
+      scrollable: true,
       titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
       contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -336,8 +335,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
       ),
       content: SizedBox(
         width: 460,
-        child: SingleChildScrollView(
-          child: Column(
+        child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -416,7 +414,6 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
               ],
             ],
           ),
-        ),
       ),
       actions: [
         TextButton(
@@ -453,7 +450,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             const SizedBox(width: 10),
-            Text('Memuat daftar perusahaanâ€¦', style: textTheme.bodySmall),
+            Text('Memuat daftar perusahaan…', style: textTheme.bodySmall),
           ],
         ),
       );
@@ -461,7 +458,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
     if (_isEdit) {
       final current = _selectedEntityIds.isEmpty ? '' : _selectedEntityIds.first;
       final hasCurrent =
-          current.isEmpty || _entities.any((e) => e.id == current);
+          current.isEmpty || _companies.any((e) => e.id == current);
       return Padding(
         padding: const EdgeInsets.only(top: 12),
         child: DropdownButtonFormField<String>(
@@ -473,7 +470,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
               value: '',
               child: Text('Umum (tanpa perusahaan)'),
             ),
-            for (final e in _entities)
+            for (final e in _companies)
               DropdownMenuItem(value: e.id, child: Text(e.name)),
           ],
           onChanged: _saving
@@ -487,48 +484,61 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
         ),
       );
     }
-    final active = _entities.where((e) => e.active).toList();
-    if (active.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Text(
-          'Belum ada data perusahaan di Master Entitas. Indikator akan berlaku umum.',
-          style: textTheme.bodySmall,
-        ),
-      );
-    }
+    final active = _companies.where((e) => e.active).toList();
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Perusahaan / Entitas (opsional, bisa lebih dari satu)',
-            style: textTheme.labelMedium,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          Row(
             children: [
-              for (final e in active)
-                FilterChip(
-                  label: Text(e.name),
-                  selected: _selectedEntityIds.contains(e.id),
-                  onSelected: _saving
-                      ? null
-                      : (v) {
-                          setState(() {
-                            if (v) {
-                              _selectedEntityIds.add(e.id);
-                            } else {
-                              _selectedEntityIds.remove(e.id);
-                            }
-                          });
-                        },
+              Expanded(
+                child: Text(
+                  'Perusahaan (opsional, bisa lebih dari satu)',
+                  style: textTheme.labelMedium,
                 ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  minimumSize: const Size(0, 30),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: _saving ? null : _openManageCompanies,
+                icon: const Icon(Icons.settings_outlined, size: 15),
+                label: const Text('Kelola', style: TextStyle(fontSize: 12)),
+              ),
             ],
           ),
+          const SizedBox(height: 6),
+          if (active.isEmpty)
+            Text(
+              'Belum ada perusahaan aktif. Tambahkan lewat tombol Kelola.',
+              style: textTheme.bodySmall,
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final e in active)
+                  FilterChip(
+                    label: Text(e.name),
+                    selected: _selectedEntityIds.contains(e.id),
+                    onSelected: _saving
+                        ? null
+                        : (v) {
+                            setState(() {
+                              if (v) {
+                                _selectedEntityIds.add(e.id);
+                              } else {
+                                _selectedEntityIds.remove(e.id);
+                              }
+                            });
+                          },
+                  ),
+              ],
+            ),
           if (_selectedEntityIds.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -540,6 +550,17 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
         ],
       ),
     );
+  }
+
+  Future<void> _openManageCompanies() async {
+    final changed = await showManageCompaniesDialog(
+      context: context,
+      user: widget.user,
+    );
+    if (changed && mounted) {
+      setState(() => _loadingEntities = true);
+      await _loadEntities();
+    }
   }
 
   Widget _buildMonthlyTargetSection(BuildContext context) {
@@ -760,7 +781,7 @@ class _MonthlyTargetDialogState extends State<_MonthlyTargetDialog> {
           Text(
             entity == null || entity.isEmpty
                 ? widget.assignment.title
-                : '${widget.assignment.title} â€¢ $entity',
+                : '${widget.assignment.title} • $entity',
             style: textTheme.bodySmall,
           ),
         ],
@@ -1018,6 +1039,7 @@ class _EntryDialogState extends State<_EntryDialog> {
     return AlertDialog(
       shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
       insetPadding: const EdgeInsets.all(20),
+      scrollable: true,
       titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
       contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -1047,18 +1069,16 @@ class _EntryDialogState extends State<_EntryDialog> {
       ),
       content: SizedBox(
         width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ..._fields(context),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                FormErrorBanner(message: _error!),
-              ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ..._fields(context),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              FormErrorBanner(message: _error!),
             ],
-          ),
+          ],
         ),
       ),
       actions: [
@@ -1121,7 +1141,7 @@ class _EntryDialogState extends State<_EntryDialog> {
           textCapitalization: TextCapitalization.words,
           decoration: const InputDecoration(
             labelText: 'Nama client / area',
-            hintText: 'Mis. PT Maju Jaya â€” Bandung',
+            hintText: 'Mis. PT Maju Jaya — Bandung',
           ),
         ),
       ];
@@ -1281,3 +1301,269 @@ class _EntryDialogState extends State<_EntryDialog> {
   }
 }
 
+
+
+/// Dialog admin: kelola daftar perusahaan untuk KPI.
+Future<bool> showManageCompaniesDialog({
+  required BuildContext context,
+  required AuthUser user,
+}) async {
+  final changed = await showDialog<bool>(
+    context: context,
+    builder: (_) => _ManageCompaniesDialog(user: user),
+  );
+  return changed == true;
+}
+
+class _ManageCompaniesDialog extends StatefulWidget {
+  const _ManageCompaniesDialog({required this.user});
+  final AuthUser user;
+
+  @override
+  State<_ManageCompaniesDialog> createState() => _ManageCompaniesDialogState();
+}
+
+class _ManageCompaniesDialogState extends State<_ManageCompaniesDialog> {
+  final _newName = TextEditingController();
+  List<KpiCompany> _companies = const [];
+  bool _loading = true;
+  bool _busy = false;
+  bool _changed = false;
+  String? _error;
+  bool _didLoad = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didLoad) return;
+    _didLoad = true;
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _newName.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await AppScope.of(context).kpi.fetchCompanies(widget.user);
+      if (!mounted) return;
+      setState(() {
+        _companies = list.toList()
+          ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+      if (!mounted) return;
+      setState(() {
+        _changed = true;
+        _busy = false;
+      });
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  Future<void> _add() async {
+    final name = _newName.text.trim();
+    if (name.length < 2) {
+      setState(() => _error = 'Nama perusahaan minimal 2 karakter.');
+      return;
+    }
+    await _run(() async {
+      await AppScope.of(context).kpi.createCompany(
+        actor: widget.user,
+        name: name,
+      );
+      if (mounted) _newName.clear();
+    });
+  }
+
+  Future<void> _rename(KpiCompany c) async {
+    final ctrl = TextEditingController(text: c.name);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
+        title: const Text('Ubah Nama Perusahaan'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nama perusahaan'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final name = ctrl.text.trim();
+    if (name.isEmpty) return;
+    await _run(() async {
+      await AppScope.of(context).kpi.updateCompany(
+        actor: widget.user,
+        id: c.id,
+        name: name,
+        active: c.active,
+      );
+    });
+  }
+
+  Future<void> _toggle(KpiCompany c, bool active) async {
+    await _run(() async {
+      await AppScope.of(context).kpi.updateCompany(
+        actor: widget.user,
+        id: c.id,
+        name: c.name,
+        active: active,
+      );
+    });
+  }
+
+  Future<void> _delete(KpiCompany c) async {
+    final ok = await showKpiConfirm(
+      context: context,
+      title: 'Hapus perusahaan?',
+      message:
+          'Perusahaan "${c.name}" akan dihapus. Indikator yang memakai perusahaan ini akan menjadi Umum.',
+    );
+    if (ok != true || !mounted) return;
+    await _run(() async {
+      await AppScope.of(context).kpi.deleteCompany(
+        actor: widget.user,
+        id: c.id,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
+      insetPadding: const EdgeInsets.all(20),
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
+      contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      title: const Text('Kelola Perusahaan KPI'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _newName,
+                      enabled: !_busy,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Tambah perusahaan',
+                        hintText: 'Mis. Prasasti Selaras',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _busy ? null : _add,
+                    child: const Text('Tambah'),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                FormErrorBanner(message: _error!),
+              ],
+              const SizedBox(height: 12),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_companies.isEmpty)
+                Text('Belum ada perusahaan.', style: textTheme.bodySmall)
+              else
+                for (final c in _companies)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            c.name,
+                            style: textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: c.active ? context.ink : context.inkTertiary,
+                            ),
+                          ),
+                        ),
+                        Switch(
+                          value: c.active,
+                          onChanged: _busy ? null : (v) => _toggle(c, v),
+                        ),
+                        IconButton(
+                          tooltip: 'Ubah nama',
+                          onPressed: _busy ? null : () => _rename(c),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                        ),
+                        IconButton(
+                          tooltip: 'Hapus',
+                          onPressed: _busy ? null : () => _delete(c),
+                          icon: Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: context.danger,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, _changed),
+          child: const Text('Tutup'),
+        ),
+      ],
+    );
+  }
+}

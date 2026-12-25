@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:postgres/postgres.dart';
 import 'package:shelf/shelf.dart';
@@ -73,7 +73,7 @@ Router kpiRouter(Db db, Config cfg) {
              a.entity_id, en.name AS entity_name, u.full_name
       FROM kpi_assignments a
       JOIN users u ON u.username = a.username
-      LEFT JOIN event_entities en ON en.id = a.entity_id
+      LEFT JOIN kpi_companies en ON en.id = a.entity_id
       WHERE a.username = @u
       ORDER BY a.created_at ASC
     '''), parameters: {'u': username});
@@ -103,6 +103,97 @@ Router kpiRouter(Db db, Config cfg) {
     }
     return out;
   }
+
+  Map<String, dynamic> companyJson(Map<String, dynamic> r) => {
+    'id': (r['id'] as Object).toString(),
+    'name': r['name'],
+    'active': r['active'] == true,
+  };
+
+  r.get('/kpi/companies', (Request req) async {
+    try {
+      await me(req);
+      final rs = await db.pool.execute(Sql.named(
+        'SELECT id, name, active FROM kpi_companies ORDER BY name ASC'));
+      return json({
+        'companies': [
+          for (final row in rs)
+            companyJson(row.toColumnMap().map((k, v) => MapEntry(k.toString(), v))),
+        ],
+      });
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.post('/kpi/companies', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      final name = (body['name'] as String? ?? '').trim();
+      if (name.length < 2 || name.length > 80) {
+        return json({'error': 'Nama perusahaan 2-80 karakter.'}, status: 400);
+      }
+      final dup = await db.pool.execute(Sql.named(
+        'SELECT id FROM kpi_companies WHERE lower(btrim(name)) = lower(@n)'),
+        parameters: {'n': name});
+      if (dup.isNotEmpty) {
+        return json({'error': 'Nama perusahaan sudah ada.'}, status: 409);
+      }
+      final rs = await db.pool.execute(Sql.named('''
+        INSERT INTO kpi_companies(name) VALUES (@n)
+        RETURNING id, name, active
+      '''), parameters: {'n': name});
+      final a = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+      return json(companyJson(a));
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.put('/kpi/companies/<id>', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      final name = (body['name'] as String? ?? '').trim();
+      final active = body['active'] is bool ? body['active'] as bool : true;
+      if (name.length < 2 || name.length > 80) {
+        return json({'error': 'Nama perusahaan 2-80 karakter.'}, status: 400);
+      }
+      final dup = await db.pool.execute(Sql.named(
+        'SELECT id FROM kpi_companies WHERE lower(btrim(name)) = lower(@n) AND id <> @id::uuid'),
+        parameters: {'n': name, 'id': id});
+      if (dup.isNotEmpty) {
+        return json({'error': 'Nama perusahaan sudah ada.'}, status: 409);
+      }
+      final rs = await db.pool.execute(Sql.named('''
+        UPDATE kpi_companies SET name = @n, active = @a
+        WHERE id = @id::uuid
+        RETURNING id, name, active
+      '''), parameters: {'id': id, 'n': name, 'a': active});
+      if (rs.isEmpty) return json({'error': 'Perusahaan tidak ditemukan.'}, status: 404);
+      final a = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+      return json(companyJson(a));
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.delete('/kpi/companies/<id>', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final rs = await db.pool.execute(Sql.named(
+        'DELETE FROM kpi_companies WHERE id=@id::uuid RETURNING id'),
+        parameters: {'id': id});
+      if (rs.isEmpty) return json({'error': 'Perusahaan tidak ditemukan.'}, status: 404);
+      return json({'ok': true});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
 
   r.get('/kpi/daily-status', (Request req) async {
     try {
@@ -182,7 +273,7 @@ Router kpiRouter(Db db, Config cfg) {
         return json({'error': 'Target harian tidak valid.'}, status: 400);
       }
       if (entityId.isNotEmpty) {
-        final ent = await db.pool.execute(Sql.named('SELECT id FROM event_entities WHERE id=@e::uuid'),
+        final ent = await db.pool.execute(Sql.named('SELECT id FROM kpi_companies WHERE id=@e::uuid'),
             parameters: {'e': entityId});
         if (ent.isEmpty) return json({'error': 'Perusahaan tidak ditemukan.'}, status: 404);
       }
@@ -233,7 +324,7 @@ Router kpiRouter(Db db, Config cfg) {
         return json({'error': 'Target harian tidak valid.'}, status: 400);
       }
       if (hasEntity && entityId.isNotEmpty) {
-        final ent = await db.pool.execute(Sql.named('SELECT id FROM event_entities WHERE id=@e::uuid'),
+        final ent = await db.pool.execute(Sql.named('SELECT id FROM kpi_companies WHERE id=@e::uuid'),
             parameters: {'e': entityId});
         if (ent.isEmpty) return json({'error': 'Perusahaan tidak ditemukan.'}, status: 404);
       }

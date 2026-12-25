@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
@@ -74,6 +74,18 @@ class KpiMonthData {
   final List<KpiAssignment> assignments;
 }
 
+/// Perusahaan/entitas pemilik indikator KPI (master data KPI).
+class KpiCompany {
+  const KpiCompany({
+    required this.id,
+    required this.name,
+    required this.active,
+  });
+  final String id;
+  final String name;
+  final bool active;
+}
+
 /// Ringkasan kepatuhan isi KPI harian per karyawan (untuk admin).
 class KpiDailyComplianceItem {
   const KpiDailyComplianceItem({
@@ -114,6 +126,10 @@ abstract class KpiRepository {
     String? entityId,
   });
   Future<void> deleteAssignment({required AuthUser actor, required String id});
+  Future<List<KpiCompany>> fetchCompanies(AuthUser user);
+  Future<KpiCompany> createCompany({required AuthUser actor, required String name});
+  Future<KpiCompany> updateCompany({required AuthUser actor, required String id, required String name, required bool active});
+  Future<void> deleteCompany({required AuthUser actor, required String id});
   Future<KpiDailyCompliance> fetchDailyStatus(AuthUser actor, {required String date});
   Future<KpiEntry> addEntry({
     required AuthUser actor,
@@ -224,6 +240,40 @@ class ApiKpiRepository implements KpiRepository {
   @override
   Future<void> deleteAssignment({required AuthUser actor, required String id}) async {
     final res = await _client.delete(Uri.parse('$_base/kpi/assignments/$id'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+
+  KpiCompany _company(Map<String, dynamic> m) => KpiCompany(
+        id: (m['id'] ?? '').toString(),
+        name: (m['name'] ?? '').toString(),
+        active: m['active'] == true,
+      );
+
+  @override
+  Future<List<KpiCompany>> fetchCompanies(AuthUser user) async {
+    final res = await _client.get(Uri.parse('$_base/kpi/companies'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return [for (final e in (m['companies'] as List? ?? [])) _company(Map<String, dynamic>.from(e as Map))];
+  }
+
+  @override
+  Future<KpiCompany> createCompany({required AuthUser actor, required String name}) async {
+    final res = await _client.post(Uri.parse('$_base/kpi/companies'), headers: await _h(), body: jsonEncode({'name': name}));
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _company(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<KpiCompany> updateCompany({required AuthUser actor, required String id, required String name, required bool active}) async {
+    final res = await _client.put(Uri.parse('$_base/kpi/companies/$id'), headers: await _h(), body: jsonEncode({'name': name, 'active': active}));
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _company(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> deleteCompany({required AuthUser actor, required String id}) async {
+    final res = await _client.delete(Uri.parse('$_base/kpi/companies/$id'), headers: await _h());
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
   }
 

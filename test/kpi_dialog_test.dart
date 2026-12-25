@@ -47,9 +47,6 @@ class _StubOvertime implements OvertimeRepository {
 
 class _StubEvent implements EventRepository {
   @override
-  Future<List<EventEntity>> fetchEntities(AuthUser viewer) async => const [];
-
-  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
@@ -92,6 +89,15 @@ class _FakeKpi implements KpiRepository {
   String? createdUsername;
   String? createdTitle;
   String? createdKind;
+  String? createdEntityId;
+  int createCount = 0;
+
+  @override
+  Future<List<KpiCompany>> fetchCompanies(AuthUser user) async => const [
+        KpiCompany(id: 'c-prasasti', name: 'Prasasti Selaras', active: true),
+        KpiCompany(id: 'c-mutiari', name: 'Mutiari Garden', active: true),
+        KpiCompany(id: 'c-wood', name: 'Wood and Steel', active: true),
+      ];
 
   @override
   Future<KpiAssignment> createAssignment({
@@ -102,16 +108,20 @@ class _FakeKpi implements KpiRepository {
     double? dailyTarget,
     String? entityId,
   }) async {
+    createCount++;
     createdUsername = username;
     createdTitle = title;
     createdKind = kind;
+    createdEntityId = entityId;
     return KpiAssignment(
-      id: 'kpi-1',
+      id: 'kpi-$createCount',
       username: username,
       fullName: 'Budi',
       title: title,
       kind: kind,
       dailyTarget: dailyTarget,
+      entityId: entityId,
+      entityName: entityId == 'c-prasasti' ? 'Prasasti Selaras' : null,
       createdBy: actor.username,
       createdAt: DateTime(2026, 12, 26),
       entries: const [],
@@ -123,8 +133,14 @@ class _FakeKpi implements KpiRepository {
 }
 
 void main() {
-  testWidgets('Dialog tambah indikator KPI tidak butuh SessionScope di bawah root navigator',
+  testWidgets(
+      'Dialog tambah indikator KPI tidak butuh SessionScope di bawah root navigator',
       (tester) async {
+    tester.view.physicalSize = const Size(1000, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final kpi = _FakeKpi();
     final deps = AppDependencies(
       auth: _Stub(),
@@ -160,7 +176,7 @@ void main() {
       joinDate: DateTime(2024, 1, 1),
       email: 'budi@example.com',
       phone: '08123',
-      nikMasked: '••••',
+      nikMasked: '••••••••••••••••',
       active: true,
       canEdit: true,
       canChangeRole: true,
@@ -198,12 +214,19 @@ void main() {
       find.widgetWithText(TextField, 'Nama indikator'),
       'Closing penjualan',
     );
+    // Pilih dua perusahaan sekaligus: Mutiari Garden + Prasasti Selaras.
+    await tester.tap(find.widgetWithText(FilterChip, 'Mutiari Garden'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilterChip, 'Prasasti Selaras'));
+    await tester.pump();
     await tester.tap(find.text('Simpan'));
     await tester.pumpAndSettle();
 
+    expect(kpi.createCount, 2);
     expect(kpi.createdUsername, 'budi');
     expect(kpi.createdTitle, 'Closing penjualan');
     expect(kpi.createdKind, 'project');
+    expect(kpi.createdEntityId, 'c-prasasti');
     expect(find.text('Tambah Indikator KPI'), findsNothing);
   });
 }
