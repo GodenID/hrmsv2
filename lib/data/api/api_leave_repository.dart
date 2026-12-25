@@ -99,6 +99,17 @@ class ApiLeaveRepository implements LeaveRepository {
         quota: (m['quota'] as num?)?.toInt() ?? 12,
         used: (m['used'] as num?)?.toInt() ?? 0,
         pending: (m['pending'] as num?)?.toInt() ?? 0,
+        baseQuota: (m['baseQuota'] as num?)?.toInt(),
+        adjustments: [
+          for (final e in (m['adjustments'] as List? ?? []))
+            LeaveQuotaAdjustment(
+              id: (_map(e)['id'] ?? '').toString(),
+              days: (_map(e)['days'] as num?)?.toInt() ?? 0,
+              note: (_map(e)['note'] ?? '').toString(),
+              createdBy: (_map(e)['createdBy'] ?? '').toString(),
+              createdAt: _dt(_map(e)['createdAt']),
+            ),
+        ],
       );
 
   LeaveQuota _quota(Map<String, dynamic> m) {
@@ -316,6 +327,44 @@ class ApiLeaveRepository implements LeaveRepository {
     }
     _ping();
     return _quota(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<List<CollectiveLeaveResult>> applyQuotaBulk(
+    AuthUser actor, {
+    required List<String> usernames,
+    required int days,
+    required String note,
+    int? year,
+  }) async {
+    final res = await _client.post(
+      Uri.parse('$_base/leave/quota/bulk'),
+      headers: await _h(),
+      body: jsonEncode({
+        'usernames': usernames,
+        'days': days,
+        'note': note,
+        'year': ?year,
+      }),
+    );
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      _throw(res.body, res.statusCode);
+    }
+    _ping();
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return List<CollectiveLeaveResult>.unmodifiable(
+      [
+        for (final e in (m['results'] as List? ?? []))
+          CollectiveLeaveResult(
+            employee: EmployeeRef(
+              username: ((_map(e)['employee'] as Map? ?? {})['username']?.toString() ?? ''),
+              fullName: ((_map(e)['employee'] as Map? ?? {})['fullName']?.toString() ?? ''),
+            ),
+            days: ((_map(e)['days'] as num?)?.toInt() ?? 0),
+            skipped: (_map(e)['skipped'] as String?),
+          ),
+      ],
+    );
   }
 
   @override

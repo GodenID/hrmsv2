@@ -102,6 +102,10 @@ enum NotificationKind {
   /// terpotong).
   collectiveLeaveApplied,
 
+  /// Kuota cuti tahunan dikurangi admin (single atau massal), beserta
+  /// catatannya.
+  leaveQuotaAdjusted,
+
   /// Surat peringatan diterbitkan / ditanggapi (untuk karyawan, manager,
   /// dan Super Admin sesuai cakupannya).
   warningIssued,
@@ -111,8 +115,10 @@ enum NotificationKind {
 
   /// Menu tujuan saat notifikasi diketuk.
   NotificationTarget get target => switch (this) {
-    leaveApproved || leaveRejected || collectiveLeaveApplied =>
-        NotificationTarget.leave,
+    leaveApproved ||
+    leaveRejected ||
+    collectiveLeaveApplied ||
+    leaveQuotaAdjusted => NotificationTarget.leave,
     correctionApproved ||
     correctionRejected ||
     outOfAreaApproved ||

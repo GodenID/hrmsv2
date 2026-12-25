@@ -435,6 +435,85 @@ class _BalancePanel extends StatelessWidget {
               ),
             ],
           ),
+          if (b.hasAdjustment) ...[
+            const SizedBox(height: AppSpacing.md),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: context.surfaceMuted,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (b.baseQuota != null) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          size: 16,
+                          color: context.inkSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Kuota ${b.baseQuota} hari − ${-b.adjustment} hari '
+                            'dipotong admin = ${b.quota} hari',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: context.ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (b.adjustments.isNotEmpty) const SizedBox(height: 8),
+                  ],
+                  for (final a in b.adjustments)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 56,
+                            child: Text(
+                              '${a.days} hari',
+                              style: textTheme.bodySmall?.copyWith(
+                                color: context.danger,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  a.note,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: context.ink,
+                                  ),
+                                ),
+                                Text(
+                                  'oleh ${a.createdBy} · '
+                                  '${DateFormatId.shortDate(a.createdAt)}',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Text(
             'Kuota direset otomatis tiap 1 Januari. Sisa cuti ${b.year - 1} '

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/app_scope.dart';
 import '../../core/theme/app_spacing.dart';
@@ -10,14 +11,20 @@ import '../../core/widgets/brand_loading.dart';
 import '../../core/widgets/form_widgets.dart';
 import '../../core/widgets/page_scaffold.dart';
 import '../../core/widgets/panel.dart';
+import '../../core/widgets/segment_toggle.dart';
 import '../../data/app_exception.dart';
 import '../../data/auth_repository.dart';
 import '../../data/employee_repository.dart';
 import '../../data/leave_repository.dart';
 
-/// Potong cuti bersama massal. Hanya Super Admin (dijaga ganda: tombol
+/// Potong cuti / kuota cuti massal. Hanya Super Admin (dijaga ganda: tombol
 /// masuk hanya tampil untuk Super Admin, server menolak selainnya).
 /// Pop `true` bila minimal satu karyawan terpotong.
+///
+/// Dua mode:
+/// 1. Cuti bersama — potong berdasarkan rentang tanggal (hari kerja).
+/// 2. Potong kuota cuti — kurangi kuota tahunan N hari (mis. 12 → 10)
+///    dengan catatan wajib yang bisa dilihat karyawan.
 class CollectiveLeavePage extends StatefulWidget {
   const CollectiveLeavePage({super.key});
 
@@ -30,12 +37,16 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
   final _reasonController = TextEditingController(
     text: 'Cuti bersama',
   );
+  final _noteController = TextEditingController();
+  final _daysController = TextEditingController(text: '2');
   final _searchController = TextEditingController();
 
+  int _mode = 0; // 0 = cuti bersama (tanggal), 1 = potong kuota cuti
   bool _loading = true;
   String? _loadError;
   List<EmployeeAccount> _employees = [];
   final _selected = <String>{};
+  bool _initialized = false;
 
   DateTime _start = DateTime.now();
   DateTime _end = DateTime.now();
@@ -46,12 +57,21 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
   void initState() {
     super.initState();
     _searchController.addListener(() => setState(() {}));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     _load();
   }
 
   @override
   void dispose() {
     _reasonController.dispose();
+    _noteController.dispose();
+    _daysController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -87,6 +107,8 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
 
   int get _days => WorkCalendar.workingDaysBetween(_start, _end);
 
+  int get _quotaDays => int.tryParse(_daysController.text.trim()) ?? 0;
+
   List<EmployeeAccount> get _shown {
     final q = _searchController.text.trim().toLowerCase();
     return [
@@ -120,6 +142,48 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
         if (_start.isAfter(d)) _start = d;
       }
     });
+  }
+
+  Future<void> _finish(List<CollectiveLeaveResult> results) async {
+    final ok = results.where((r) => r.applied).toList();
+    final skipped = results.where((r) => !r.applied).toList();
+    final totalDays = ok.fold<int>(0, (sum, r) => sum + r.days);
+    await showSuccessSheet(
+      context,
+      title: _mode == 1 ? 'Kuota cuti dipotong' : 'Cuti bersama diterapkan',
+      message:
+          '${ok.length} karyawan terpotong (total $totalDays hari).'
+          '${skipped.isEmpty ? '' : ' ${skipped.length} dilewati.'}',
+    );
+    if (!mounted) return;
+    if (skipped.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Dilewati'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final r in skipped)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('${r.employee.fullName}: ${r.skipped}'),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Tutup'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (mounted) Navigator.of(context).pop(ok.isNotEmpty);
   }
 
   Future<void> _submit() async {
@@ -174,47 +238,76 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
         reason: _reasonController.text,
       );
       if (!mounted) return;
-      final ok = results.where((r) => r.applied).toList();
-      final skipped = results.where((r) => !r.applied).toList();
-      final totalDays = ok.fold<int>(0, (sum, r) => sum + r.days);
-      await showSuccessSheet(
-        context,
-        title: 'Cuti bersama diterapkan',
-        message:
-            '${ok.length} karyawan terpotong (total $totalDays hari).'
-            '${skipped.isEmpty ? '' : ' ${skipped.length} dilewati.'}',
+      await _finish(results);
+    } on AppException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Gagal memproses. Coba lagi.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _submitQuota() async {
+    if (_saving) return;
+    if (!_formKey.currentState!.validate()) return;
+    if (_selected.isEmpty) {
+      setState(() => _error = 'Pilih minimal satu karyawan.');
+      return;
+    }
+    final days = _quotaDays;
+    if (days < 1 || days > 365) {
+      setState(() => _error = 'Isi jumlah hari potong 1–365.');
+      return;
+    }
+    final note = _noteController.text.trim();
+    if (note.length < 5) {
+      setState(() => _error = 'Catatan wajib diisi minimal 5 karakter.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Potong kuota cuti?'),
+        content: Text(
+          '${_selected.length} karyawan akan dikurangi kuota cuti tahunannya '
+          'sebanyak $days hari (mis. 12 → ${(12 - days).clamp(0, 12)}).\n\n'
+          'Catatan: $note\n\n'
+          'Tiap karyawan menerima notifikasi dan dapat melihat catatan ini '
+          'di halaman Pengajuan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            style: TextButton.styleFrom(
+              foregroundColor: context.inkSecondary,
+            ),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Potong'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final results = await AppScope.of(context).leave.applyQuotaBulk(
+        SessionScope.userOf(context),
+        usernames: _selected.toList(),
+        days: -days,
+        note: note,
       );
       if (!mounted) return;
-      if (skipped.isNotEmpty) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Dilewati'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final r in skipped)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        '${r.employee.fullName}: ${r.skipped}',
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Tutup'),
-              ),
-            ],
-          ),
-        );
-      }
-      if (mounted) Navigator.of(context).pop(ok.isNotEmpty);
+      await _finish(results);
     } on AppException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
@@ -253,64 +346,23 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  SegmentToggle(
+                    options: const ['Cuti bersama', 'Potong kuota'],
+                    selectedIndex: _mode,
+                    onSelect: (i) => setState(() {
+                      _mode = i;
+                      _error = null;
+                    }),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
                   if (_error != null) ...[
                     FormErrorBanner(message: _error!),
                     const SizedBox(height: AppSpacing.lg),
                   ],
-                  Panel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _DateButton(
-                                label: 'Mulai',
-                                date: _start,
-                                onTap: () => _pick(true),
-                              ),
-                            ),
-                            const SizedBox(width: AppSpacing.md),
-                            Expanded(
-                              child: _DateButton(
-                                label: 'Selesai',
-                                date: _end,
-                                onTap: () => _pick(false),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: _reasonController,
-                          textCapitalization: TextCapitalization.sentences,
-                          maxLength: 120,
-                          validator: (v) =>
-                              (v == null || v.trim().length < 5)
-                              ? 'Alasan minimal 5 karakter.'
-                              : null,
-                          decoration: const InputDecoration(
-                            labelText: 'Nama cuti bersama',
-                            hintText: 'mis. Cuti bersama Natal',
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _days == 0
-                              ? 'Rentang ini hanya berisi akhir pekan.'
-                              : 'Otomatis memotong $_days hari kerja '
-                                    '(${DateFormatId.dateRange(_start, _end)}). '
-                                    'Sabtu–Minggu tidak dihitung.',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: _days == 0
-                                ? context.danger
-                                : context.inkSecondary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  if (_mode == 0)
+                    _buildCollectivePanel(textTheme)
+                  else
+                    _buildQuotaPanel(textTheme),
                   const SizedBox(height: AppSpacing.lg),
                   Row(
                     children: [
@@ -356,52 +408,167 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
                   const SizedBox(height: 8),
                   Panel(
                     padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < _shown.length; i++) ...[
-                          if (i > 0) const Divider(height: 1),
-                          CheckboxListTile(
-                            value: _selected.contains(_shown[i].username),
-                            onChanged: (v) => setState(
-                              () => v == true
-                                  ? _selected.add(_shown[i].username)
-                                  : _selected.remove(_shown[i].username),
-                            ),
-                            title: Text(
-                              _shown[i].fullName,
-                              style: textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < _shown.length; i++) ...[
+                            if (i > 0) const Divider(height: 1),
+                            CheckboxListTile(
+                              value: _selected.contains(_shown[i].username),
+                              onChanged: (v) => setState(
+                                () => v == true
+                                    ? _selected.add(_shown[i].username)
+                                    : _selected.remove(_shown[i].username),
+                              ),
+                              title: Text(
+                                _shown[i].fullName,
+                                style: textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '${_shown[i].position} · ${_shown[i].role.label}',
+                                style: textTheme.bodySmall,
+                              ),
+                              controlAffinity: ListTileControlAffinity.leading,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
                               ),
                             ),
-                            subtitle: Text(
-                              '${_shown[i].position} · ${_shown[i].role.label}',
-                              style: textTheme.bodySmall,
+                          ],
+                          if (_shown.isEmpty)
+                            const EmptyState(
+                              icon: Icons.search_off_outlined,
+                              title: 'Tidak ada yang cocok',
+                              message: 'Coba kata kunci lain.',
                             ),
-                            controlAffinity: ListTileControlAffinity.leading,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                            ),
-                          ),
                         ],
-                        if (_shown.isEmpty)
-                          const EmptyState(
-                            icon: Icons.search_off_outlined,
-                            title: 'Tidak ada yang cocok',
-                            message: 'Coba kata kunci lain.',
-                          ),
-                      ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   PrimaryButton(
-                    label: 'Potong cuti bersama',
+                    label: _mode == 0
+                        ? 'Potong cuti bersama'
+                        : 'Potong kuota cuti',
                     loadingLabel: 'Memproses…',
                     isLoading: _saving,
-                    onPressed: _submit,
+                    onPressed: _mode == 0 ? _submit : _submitQuota,
                   ),
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _buildCollectivePanel(TextTheme textTheme) {
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _DateButton(
+                  label: 'Mulai',
+                  date: _start,
+                  onTap: () => _pick(true),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: _DateButton(
+                  label: 'Selesai',
+                  date: _end,
+                  onTap: () => _pick(false),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _reasonController,
+            textCapitalization: TextCapitalization.sentences,
+            maxLength: 120,
+            validator: (v) => (v == null || v.trim().length < 5)
+                ? 'Alasan minimal 5 karakter.'
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Nama cuti bersama',
+              hintText: 'mis. Cuti bersama Natal',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _days == 0
+                ? 'Rentang ini hanya berisi akhir pekan.'
+                : 'Otomatis memotong $_days hari kerja '
+                    '(${DateFormatId.dateRange(_start, _end)}). '
+                    'Sabtu–Minggu tidak dihitung.',
+            style: textTheme.bodySmall?.copyWith(
+              color: _days == 0 ? context.danger : context.inkSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuotaPanel(TextTheme textTheme) {
+    final days = _quotaDays;
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextFormField(
+            controller: _daysController,
+            keyboardType: TextInputType.number,
+            maxLength: 3,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            validator: (v) {
+              final n = int.tryParse((v ?? '').trim()) ?? 0;
+              if (n < 1 || n > 365) return 'Isi jumlah hari potong 1–365.';
+              return null;
+            },
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Jumlah hari dipotong',
+              hintText: 'mis. 2',
+              suffixText: 'hari',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _noteController,
+            textCapitalization: TextCapitalization.sentences,
+            maxLength: 300,
+            minLines: 2,
+            maxLines: 4,
+            validator: (v) => (v == null || v.trim().length < 5)
+                ? 'Catatan wajib diisi minimal 5 karakter.'
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Catatan (wajib)',
+              hintText: 'mis. Potong kuota cuti bersama Natal',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            days < 1
+                ? 'Isi jumlah hari yang akan dipotong.'
+                : 'Kuota dasar 12 hari → dikurangi $days hari = '
+                    '${(12 - days).clamp(0, 12)} hari tersisa. '
+                    'Catatan akan terlihat oleh karyawan di halaman Pengajuan.',
+            style: textTheme.bodySmall?.copyWith(
+              color: days < 1 ? context.danger : context.inkSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

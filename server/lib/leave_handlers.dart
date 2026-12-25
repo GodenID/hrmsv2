@@ -123,6 +123,30 @@ Future<({int quota, int used, int pending})> annualBalance(
   return (quota: quota, used: use.used, pending: use.pending);
 }
 
+/// Riwayat penyesuaian kuota (pengurangan oleh Super Admin) satu tahun.
+Future<List<Map<String, dynamic>>> quotaAdjustmentsFor(
+  TxSession tx,
+  String userId,
+  int year,
+) async {
+  final rows = await tx.execute(Sql.named('''
+    SELECT id, days, note, created_by, created_at
+    FROM leave_quota_adjustments
+    WHERE user_id=@i::uuid AND year=@y
+    ORDER BY created_at DESC
+  '''), parameters: {'i': userId, 'y': year});
+  return [
+    for (final row in rows)
+      {
+        'id': (row.toColumnMap()['id'] as Object).toString(),
+        'days': (row.toColumnMap()['days'] as num).toInt(),
+        'note': (row.toColumnMap()['note'] ?? '').toString(),
+        'createdBy': (row.toColumnMap()['created_by'] ?? '').toString(),
+        'createdAt': isoUtc(row.toColumnMap()['created_at'] as DateTime),
+      },
+  ];
+}
+
 Map<String, dynamic> leaveJson(Map<String, dynamic> r) => {
       'id': (r['id'] as Object).toString(),
       'type': r['type'],
@@ -179,18 +203,25 @@ Router leaveRouter(Db db, Config cfg) {
     try {
       final u = await me(req);
       final year = nowWib().year;
-      final b = await db.pool.runTx((tx) =>
-          annualBalance(tx, (u['id'] as Object).toString(), year));
-      final remaining = (b.quota - b.used).clamp(0, b.quota);
-      final available = (remaining - b.pending).clamp(0, b.quota);
-      return json({
-        'year': year,
-        'quota': b.quota,
-        'used': b.used,
-        'pending': b.pending,
-        'remaining': remaining,
-        'available': available,
+      final payload = await db.pool.runTx((tx) async {
+        final id = (u['id'] as Object).toString();
+        final b = await annualBalance(tx, id, year);
+        final adjustments = await quotaAdjustmentsFor(tx, id, year);
+        final remaining = (b.quota - b.used).clamp(0, b.quota);
+        final available = (remaining - b.pending).clamp(0, b.quota);
+        return {
+          'year': year,
+          'baseQuota': annualQuota,
+          'adjustment': b.quota - annualQuota,
+          'quota': b.quota,
+          'used': b.used,
+          'pending': b.pending,
+          'remaining': remaining,
+          'available': available,
+          'adjustments': adjustments,
+        };
       });
+      return json(payload);
     } on _Http catch (h) {
       return json({'message': h.message}, status: h.status);
     }
@@ -678,6 +709,92 @@ Router leaveRouter(Db db, Config cfg) {
     return year;
   }
 
+  // Potong kuota cuti tahunan banyak karyawan sekaligus (Super Admin).
+  // Didaftarkan SEBELUM /leave/quota/<username> agar tidak tertangkap
+  // sebagai username "bulk".
+  r.post('/leave/quota/bulk', (Request req) async {
+    try {
+      final actor = await requireSuperadmin(req);
+      final b = await readJson(req);
+      final year = yearOf(req, b);
+      final days = (b['days'] as num?)?.toInt();
+      final note = ((b['note'] ?? '') as Object).toString().trim();
+      if (days == null || days >= 0) {
+        throw const _Http(422, 'Penyesuaian hanya boleh mengurangi (angka negatif).');
+      }
+      if (days < -365) {
+        throw const _Http(422, 'Pengurangan maksimal 365 hari.');
+      }
+      if (note.length < 5) {
+        throw const _Http(422, 'Catatan wajib diisi minimal 5 karakter.');
+      }
+      if (note.length > 300) {
+        throw const _Http(422, 'Catatan maksimal 300 karakter.');
+      }
+      final names = [
+        for (final v in ((b['usernames'] as List?) ?? []))
+          (v as String).trim().toLowerCase()
+      ].where((v) => v.isNotEmpty).toSet().toList();
+      if (names.isEmpty) throw const _Http(422, 'Pilih minimal satu karyawan.');
+
+      final results = <Map<String, dynamic>>[];
+      for (final name in names) {
+        final item = await db.pool.runTx((tx) async {
+          final target = await targetOf(tx, name);
+          if (target == null || target['active'] != true) {
+            return {
+              'employee': {'username': name, 'fullName': name},
+              'days': 0,
+              'skipped': 'Akun tidak ditemukan atau nonaktif.',
+            };
+          }
+          final id = (target['id'] as Object).toString();
+          final fullName = (target['full_name'] ?? name).toString();
+          final bal = await annualBalance(tx, id, year);
+          final next = bal.quota + days;
+          if (next < 0) {
+            return {
+              'employee': {'username': target['username'], 'fullName': fullName},
+              'days': 0,
+              'skipped': 'Kuota tidak boleh negatif. Kuota saat ini ${bal.quota} hari.',
+            };
+          }
+          if (next < bal.used) {
+            return {
+              'employee': {'username': target['username'], 'fullName': fullName},
+              'days': 0,
+              'skipped': 'Kuota tidak boleh di bawah cuti terpakai (${bal.used} hari).',
+            };
+          }
+          await tx.execute(Sql.named('''
+            INSERT INTO leave_quota_adjustments(user_id, year, days, note, created_by)
+            VALUES(@i::uuid, @y, @d, @n, @by)
+          '''), parameters: {
+            'i': id,
+            'y': year,
+            'd': days,
+            'n': note,
+            'by': (actor['username'] ?? '').toString(),
+          });
+          final remain = (next - bal.used).clamp(0, next);
+          await notifyTx(tx, (target['username'] as Object).toString(),
+              kind: 'leaveQuotaAdjusted',
+              title: 'Kuota cuti dikurangi ${-days} hari',
+              body: '$note. Sisa $remain hari.');
+          return {
+            'employee': {'username': target['username'], 'fullName': fullName},
+            'days': -days,
+            'skipped': null,
+          };
+        });
+        results.add(item);
+      }
+      return json({'results': results});
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
+  });
+
   r.get('/leave/quota/<username>', (Request req, String username) async {
     try {
       await requireSuperadmin(req);
@@ -736,6 +853,11 @@ Router leaveRouter(Db db, Config cfg) {
           'n': note,
           'by': (actor['username'] ?? '').toString(),
         });
+        final remain = (next - bal.used).clamp(0, next);
+        await notifyTx(tx, (target['username'] as Object).toString(),
+            kind: 'leaveQuotaAdjusted',
+            title: 'Kuota cuti dikurangi ${-days} hari',
+            body: '$note. Sisa $remain hari.');
         return quotaPayload(tx, target, year);
       });
       return json(payload, status: 201);

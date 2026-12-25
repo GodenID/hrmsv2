@@ -361,6 +361,10 @@ class _NotificationRow extends StatelessWidget {
           Icons.beach_access_outlined,
           context.warning,
         ),
+        NotificationKind.leaveQuotaAdjusted => (
+          Icons.remove_circle_outline,
+          context.warning,
+        ),
       };
 
   @override

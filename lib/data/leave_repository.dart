@@ -84,11 +84,22 @@ abstract class LeaveRepository {
     int? year,
   });
 
+  /// Mengurangi kuota cuti tahunan banyak karyawan sekaligus (mis. cuti
+  /// bersama 2 hari: kuota 12 → 10). Hanya Super Admin. [days] negatif
+  /// (mis. -2), [note] wajib dan tampil untuk karyawan.
+  Future<List<CollectiveLeaveResult>> applyQuotaBulk(
+    AuthUser actor, {
+    required List<String> usernames,
+    required int days,
+    required String note,
+    int? year,
+  });
+
   /// Membatalkan satu penyesuaian (koreksi salah input).
   Future<void> deleteQuotaAdjustment(AuthUser actor, {required String id});
 }
 
-/// Hasil potong cuti bersama untuk satu karyawan.
+/// Hasil potong cuti bersama / potong kuota massal untuk satu karyawan.
 class CollectiveLeaveResult {
   const CollectiveLeaveResult({
     required this.employee,
@@ -98,7 +109,7 @@ class CollectiveLeaveResult {
 
   final EmployeeRef employee;
 
-  /// Hari kerja yang dipotong (0 bila dilewati).
+  /// Jumlah hari yang dipotong (0 bila dilewati).
   final int days;
 
   /// Alasan dilewati, null = berhasil dipotong.
@@ -217,6 +228,8 @@ class LeaveBalance {
     required this.quota,
     required this.used,
     required this.pending,
+    this.baseQuota,
+    this.adjustments = const [],
   });
 
   final int year;
@@ -228,10 +241,21 @@ class LeaveBalance {
   /// Hari cuti tahunan yang masih menunggu persetujuan.
   final int pending;
 
+  /// Kuota dasar aturan perusahaan (12 hari). null bila server lama.
+  final int? baseQuota;
+
+  /// Riwayat pengurangan kuota oleh admin (terbaru lebih dulu).
+  final List<LeaveQuotaAdjustment> adjustments;
+
   int get remaining => (quota - used).clamp(0, quota);
 
   /// Yang masih bisa diajukan sekarang.
   int get available => (remaining - pending).clamp(0, quota);
+
+  /// Total penyesuaian (negatif = dikurangi admin).
+  int get adjustment => baseQuota == null ? 0 : quota - baseQuota!;
+
+  bool get hasAdjustment => adjustment < 0 || adjustments.isNotEmpty;
 }
 
 /// Kuota cuti tahunan seorang karyawan pada satu tahun, termasuk riwayat
