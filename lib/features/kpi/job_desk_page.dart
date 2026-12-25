@@ -2,7 +2,6 @@
 import 'package:flutter/services.dart';
 
 import '../../core/app_scope.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/theme_colors.dart';
 import '../../core/utils/date_format_id.dart';
 import '../../core/utils/work_calendar.dart';
@@ -28,15 +27,18 @@ String kpiMonthParam(DateTime d) =>
 KpiEntry? kpiEntryForDate(KpiAssignment a, DateTime date) {
   for (final e in a.entries) {
     final d = e.entryDate;
-    if (d != null && d.year == date.year && d.month == date.month && d.day == date.day) {
+    if (d != null &&
+        d.year == date.year &&
+        d.month == date.month &&
+        d.day == date.day) {
       return e;
     }
   }
   return null;
 }
 
-/// Halaman KPI Bulanan: ringkasan per bulan, form KPI harian, kalender
-/// status pengisian, indikator per karyawan, target & progress.
+/// Halaman KPI bulanan: form KPI harian, kalender status, ringkasan,
+/// dan indikator per perusahaan.
 class JobDeskPage extends StatefulWidget {
   const JobDeskPage({super.key});
 
@@ -50,7 +52,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
   String? _error;
   KpiMonthData? _data;
   late String _month; // YYYY-MM
-  late DateTime _selectedDate; // tanggal untuk form KPI Harian
+  late DateTime _selectedDate; // tanggal untuk form KPI harian
   bool _didLoad = false;
   List<EmployeeAccount> _employees = const [];
   EmployeeAccount? _selectedEmployee;
@@ -91,7 +93,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
         final list = await deps.employees.fetchEmployees(user);
         _employees = list.where((e) => e.active).toList()
           ..sort(
-            (a, b) => a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()),
+            (a, b) =>
+                a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()),
           );
         _selectedEmployee ??=
             _employees.where((e) => e.username == user.username).firstOrNull ??
@@ -144,7 +147,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
       y--;
     }
     final now = DateTime.now();
-    final newMonth = '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
+    final newMonth =
+        '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
     setState(() {
       _month = newMonth;
       _selectedDate = newMonth == kpiMonthParam(now)
@@ -207,6 +211,12 @@ class _JobDeskPageState extends State<JobDeskPage> {
       month: _month,
     );
     if (created) _load(keepData: true);
+  }
+
+  Future<void> _openTemplates() async {
+    final user = SessionScope.userOf(context);
+    final changed = await showKpiTemplateDialog(context: context, user: user);
+    if (changed) _load(keepData: true);
   }
 
   Future<void> _setMonthlyTarget(KpiAssignment a) async {
@@ -299,8 +309,32 @@ class _JobDeskPageState extends State<JobDeskPage> {
     return items;
   }
 
-  /// Kelompokkan indikator per perusahaan/entitas. Indikator tanpa entitas
-  /// masuk grup "Umum" (ditampilkan paling atas).
+  Map<DateTime, int> _dailyEntryDates(KpiMonthData? data) {
+    final out = <DateTime, int>{};
+    for (final a in data?.assignments ?? const <KpiAssignment>[]) {
+      if (a.kind != 'daily_task') continue;
+      for (final e in a.entries) {
+        final d = e.entryDate;
+        if (d == null) continue;
+        final key = WorkCalendar.dateOnly(d);
+        out[key] = (out[key] ?? 0) + 1;
+      }
+    }
+    return out;
+  }
+
+  DateTime? _dailyStartDate(KpiMonthData? data) {
+    DateTime? earliest;
+    for (final a in data?.assignments ?? const <KpiAssignment>[]) {
+      if (a.kind != 'daily_task') continue;
+      final d = WorkCalendar.dateOnly(a.createdAt);
+      if (earliest == null || d.isBefore(earliest)) earliest = d;
+    }
+    return earliest;
+  }
+
+  /// Kelompokkan indikator per perusahaan. Indikator tanpa perusahaan masuk
+  /// grup "Umum" (paling atas).
   List<_KpiGroup> _groupAssignments(List<KpiAssignment> assignments) {
     final map = <String, List<KpiAssignment>>{};
     final names = <String, String>{};
@@ -324,7 +358,9 @@ class _JobDeskPageState extends State<JobDeskPage> {
       ));
     }
     final keys = map.keys.where((k) => k != '__umum__').toList()
-      ..sort((a, b) => names[a]!.toLowerCase().compareTo(names[b]!.toLowerCase()));
+      ..sort(
+        (a, b) => names[a]!.toLowerCase().compareTo(names[b]!.toLowerCase()),
+      );
     for (final k in keys) {
       groups.add(_KpiGroup(
         id: k,
@@ -335,26 +371,12 @@ class _JobDeskPageState extends State<JobDeskPage> {
     return groups;
   }
 
-  Map<DateTime, int> _dailyEntryDates(KpiMonthData? data) {
-    final out = <DateTime, int>{};
-    for (final a in data?.assignments ?? const <KpiAssignment>[]) {
-      if (a.kind != 'daily_task') continue;
-      for (final e in a.entries) {
-        final d = e.entryDate;
-        if (d == null) continue;
-        final key = WorkCalendar.dateOnly(d);
-        out[key] = (out[key] ?? 0) + 1;
-      }
-    }
-    return out;
-  }
-
   @override
   Widget build(BuildContext context) {
     final isAdmin = _isSuperAdmin;
     final data = _data;
     return PageScaffold(
-      title: 'KPI Bulanan',
+      title: 'KPI bulanan',
       busy: _refreshing,
       onRefresh: () => _load(keepData: true),
       child: _loading
@@ -374,6 +396,10 @@ class _JobDeskPageState extends State<JobDeskPage> {
     KpiMonthData? data,
   ) {
     final items = _dailyItems(data);
+    final assignments = data?.assignments ?? const <KpiAssignment>[];
+    final groups = _groupAssignments(assignments);
+    final showGroupHeader =
+        groups.length > 1 || groups.any((g) => g.id != '__umum__');
     final today = WorkCalendar.dateOnly(DateTime.now());
     final canFillDate = !_selectedDate.isAfter(today);
 
@@ -381,8 +407,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildHero(context, isAdmin),
-        const SizedBox(height: 16),
         if (items.isNotEmpty) ...[
+          const SizedBox(height: 16),
           _DailyFormCard(
             key: ValueKey(
               'daily-$_month-${_selectedEmployee?.username ?? 'me'}',
@@ -395,7 +421,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             onBackToToday: _goToTodayDate,
             onSaved: () => _load(keepData: true),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           _KpiCalendarCard(
             month: DateTime(
               int.parse(_month.split('-')[0]),
@@ -403,241 +429,157 @@ class _JobDeskPageState extends State<JobDeskPage> {
               1,
             ),
             dailyEntries: _dailyEntryDates(data),
+            startDate: _dailyStartDate(data),
             selectedDate: _selectedDate,
             today: today,
             onSelectDate: (d) => setState(() => _selectedDate = d),
           ),
-          const SizedBox(height: 14),
         ],
         if (isAdmin &&
             _dailyStatus != null &&
             _dailyStatus!.items.isNotEmpty) ...[
+          const SizedBox(height: 16),
           _ComplianceCard(
             compliance: _dailyStatus!,
             onSelectEmployee: _selectEmployeeByUsername,
           ),
-          const SizedBox(height: 14),
         ],
-        if (data != null && data.assignments.isNotEmpty) ...[
-          _SummaryTiles(assignments: data.assignments),
+        if (assignments.isNotEmpty) ...[
           const SizedBox(height: 24),
+          _SummaryTiles(assignments: assignments),
         ],
+        const SizedBox(height: 28),
         _buildSectionHeader(context, isAdmin),
         const SizedBox(height: 12),
-        if (data == null || data.assignments.isEmpty)
+        if (assignments.isEmpty)
           _buildEmpty(context, isAdmin)
         else
-          () {
-            final groups = _groupAssignments(data.assignments);
-            final showGroupHeader =
-                groups.length > 1 || groups.any((g) => g.id != '__umum__');
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final g in groups) ...[
-                  if (showGroupHeader) ...[
-                    _EntityGroupHeader(group: g),
-                    const SizedBox(height: 10),
-                  ],
-                  for (final a in g.assignments)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _AssignmentCard(
-                        assignment: a,
-                        isAdmin: isAdmin,
-                        isOwner:
-                            a.username == SessionScope.userOf(context).username,
-                        onAdd: () => _addEntry(a),
-                        onEditAssignment: () => _editAssignment(a),
-                        onSetTarget: () => _setMonthlyTarget(a),
-                        onDeleteEntry: _deleteEntry,
-                        onDeleteAssignment: () => _deleteAssignment(a),
-                      ),
-                    ),
-                ],
-              ],
-            );
-          }(),
+          for (final g in groups) ...[
+            if (showGroupHeader) ...[
+              _EntityGroupHeader(group: g),
+              const SizedBox(height: 12),
+            ],
+            for (final a in g.assignments)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _AssignmentCard(
+                  assignment: a,
+                  isAdmin: isAdmin,
+                  isOwner:
+                      a.username == SessionScope.userOf(context).username,
+                  onAdd: () => _addEntry(a),
+                  onEditAssignment: () => _editAssignment(a),
+                  onSetTarget: () => _setMonthlyTarget(a),
+                  onDeleteEntry: _deleteEntry,
+                  onDeleteAssignment: () => _deleteAssignment(a),
+                ),
+              ),
+            const SizedBox(height: 8),
+          ],
       ],
     );
   }
 
   Widget _buildHero(BuildContext context, bool isAdmin) {
-    final user = SessionScope.userOf(context);
     final textTheme = Theme.of(context).textTheme;
     final now = DateTime.now();
-    final currentYm = kpiMonthParam(now);
-    final isCurrent = _month == currentYm;
+    final isCurrent = _month == kpiMonthParam(now);
 
     return Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF0F5F5C), Color(0xFF157F79)],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.accent.withValues(alpha: 0.22),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        color: context.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.border),
       ),
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.insights_rounded,
-                  color: Colors.white,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Ringkasan KPI',
-                      style: textTheme.titleMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
+                      'Periode',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: context.inkSecondary,
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      isAdmin
-                          ? 'Pilih karyawan & periode untuk melihat KPI'
-                          : '${user.fullName} • Tercatat otomatis per bulan',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.82),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    Text(_monthLabel(), style: textTheme.titleMedium),
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: 'Bulan sebelumnya',
+                onPressed: () => _changeMonth(-1),
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              IconButton(
+                tooltip: 'Bulan berikutnya',
+                onPressed: () => _changeMonth(1),
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
             ],
           ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                _HeroNavButton(
-                  icon: Icons.chevron_left_rounded,
-                  tooltip: 'Bulan sebelumnya',
-                  onTap: () => _changeMonth(-1),
-                ),
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      _monthLabel(),
-                      style: textTheme.bodyLarge?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+          if (!isCurrent)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                ),
-                _HeroNavButton(
-                  icon: Icons.chevron_right_rounded,
-                  tooltip: 'Bulan berikutnya',
-                  onTap: () => _changeMonth(1),
-                ),
-              ],
-            ),
-          ),
-          if (!isCurrent) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(6),
-                onTap: _goToCurrentMonth,
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  child: Text(
-                    'Kembali ke bulan ini',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.92),
-                      fontWeight: FontWeight.w600,
-                      decoration: TextDecoration.underline,
-                      decorationColor: Colors.white.withValues(alpha: 0.92),
-                    ),
-                  ),
+                  onPressed: _goToCurrentMonth,
+                  child: const Text('Kembali ke bulan ini'),
                 ),
               ),
             ),
-          ],
           if (isAdmin) ...[
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.person_outline_rounded,
-                    size: 18,
-                    color: context.inkSecondary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _selectedEmployee?.username,
-                        isExpanded: true,
-                        icon: Icon(
-                          Icons.expand_more_rounded,
-                          color: context.inkSecondary,
-                        ),
-                        style: textTheme.bodyMedium,
-                        items: [
-                          for (final e in _employees)
-                            DropdownMenuItem(
-                              value: e.username,
-                              child: Text(
-                                e.fullName,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: _employees.isEmpty
-                            ? null
-                            : (v) {
-                                setState(() {
-                                  _selectedEmployee = _employees
-                                      .where((e) => e.username == v)
-                                      .firstOrNull;
-                                });
-                                _load(keepData: true);
-                              },
-                      ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey(_selectedEmployee?.username ?? ''),
+                initialValue: _selectedEmployee?.username,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Karyawan'),
+                items: [
+                  for (final e in _employees)
+                    DropdownMenuItem(
+                      value: e.username,
+                      child: Text(e.fullName, overflow: TextOverflow.ellipsis),
                     ),
-                  ),
                 ],
+                onChanged: _employees.isEmpty
+                    ? null
+                    : (v) {
+                        setState(() {
+                          _selectedEmployee = _employees
+                              .where((e) => e.username == v)
+                              .firstOrNull;
+                        });
+                        _load(keepData: true);
+                      },
+              ),
+            ),
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: _openTemplates,
+                icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+                label: const Text('Template KPI'),
               ),
             ),
           ],
@@ -649,7 +591,6 @@ class _JobDeskPageState extends State<JobDeskPage> {
   Widget _buildSectionHeader(BuildContext context, bool isAdmin) {
     final textTheme = Theme.of(context).textTheme;
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
           child: Column(
@@ -657,12 +598,12 @@ class _JobDeskPageState extends State<JobDeskPage> {
             children: [
               Text(
                 'Indikator KPI',
-                style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: textTheme.titleMedium,
               ),
               const SizedBox(height: 2),
               Text(
                 isAdmin
-                    ? 'Kelola indikator, target & progress karyawan'
+                    ? 'Kelola indikator, target, dan progress karyawan'
                     : 'Input tercatat otomatis di bulan yang dipilih',
                 style: textTheme.bodySmall,
               ),
@@ -673,7 +614,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
           const SizedBox(width: 12),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 42),
+              minimumSize: const Size(0, 40),
               padding: const EdgeInsets.symmetric(horizontal: 14),
             ),
             onPressed: _selectedEmployee == null ? null : _createAssignment,
@@ -698,164 +639,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
             ? 'Belum ada indikator KPI'
             : 'Belum ada indikator KPI bulan ini',
         message: isAdmin
-            ? 'Tambahkan indikator untuk karyawan yang dipilih, mis. Closing penjualan, Client baru, Tugas harian, atau Target bulanan.'
-            : 'Indikator KPI akan ditetapkan oleh admin.',
-      ),
-    );
-  }
-}
-
-class _KpiGroup {
-  const _KpiGroup({
-    required this.id,
-    required this.name,
-    required this.assignments,
-  });
-  final String id;
-  final String name;
-  final List<KpiAssignment> assignments;
-}
-
-/// Header grup per perusahaan/entitas: nama perusahaan + ringkasan target
-/// dan progress gabungan indikator di dalamnya.
-class _EntityGroupHeader extends StatelessWidget {
-  const _EntityGroupHeader({required this.group});
-  final _KpiGroup group;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    var currencyTarget = 0.0;
-    var currencyActual = 0.0;
-    var countTarget = 0.0;
-    var countActual = 0.0;
-
-    for (final a in group.assignments) {
-      final entries = a.entries;
-      if (a.kind == 'project') {
-        final targetEntry =
-            entries.where((e) => e.note == '__target__').firstOrNull;
-        currencyTarget += targetEntry?.targetValue ?? 0;
-        currencyActual += entries
-            .where((e) => e.note != '__target__')
-            .fold<double>(0, (s, e) => s + e.amount);
-      } else if (a.kind == 'monthly_target') {
-        final targetEntry =
-            entries.where((e) => e.note == '__target__').firstOrNull;
-        currencyTarget += targetEntry?.targetValue ?? 0;
-        currencyActual += entries
-            .where((e) => e.note != '__target__')
-            .fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
-      } else if (a.kind == 'daily_task') {
-        countTarget +=
-            entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
-        countActual +=
-            entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
-      }
-    }
-
-    final isUmum = group.id == '__umum__';
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: context.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: context.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: isUmum ? context.surfaceMuted : context.accentSubtle,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  isUmum ? Icons.person_outline_rounded : Icons.apartment_rounded,
-                  size: 17,
-                  color: isUmum ? context.inkSecondary : context.accentText,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  group.name,
-                  style: textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              Text(
-                '${group.assignments.length} indikator',
-                style: textTheme.bodySmall,
-              ),
-            ],
-          ),
-          if (currencyTarget > 0) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Closing ${formatRupiah(currencyActual)} / ${formatRupiah(currencyTarget)}',
-                    style: textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: context.ink,
-                    ),
-                  ),
-                ),
-                Text(
-                  '${((currencyActual / currencyTarget) * 100).round()}%',
-                  style: textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: context.accentText,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            _ProgressBar(
-              value: currencyActual / currencyTarget,
-              color: context.accentText,
-              height: 6,
-            ),
-          ],
-          if (countTarget > 0) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Aktivitas ${formatNumber(countActual)} / ${formatNumber(countTarget)}',
-                    style: textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: context.ink,
-                    ),
-                  ),
-                ),
-                Text(
-                  '${((countActual / countTarget) * 100).round()}%',
-                  style: textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.warning,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            _ProgressBar(
-              value: countActual / countTarget,
-              color: AppColors.warning,
-              height: 6,
-            ),
-          ],
-        ],
+            ? 'Tambahkan indikator untuk karyawan yang dipilih, mis. closing penjualan, client baru, tugas harian, atau target bulanan'
+            : 'Indikator KPI akan ditetapkan oleh admin',
       ),
     );
   }
@@ -868,27 +653,36 @@ class _ErrorPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Panel(
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: context.dangerSubtle,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: context.danger.withValues(alpha: 0.25)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.error_outline_rounded, color: context.danger, size: 20),
+              Icon(
+                Icons.error_outline_rounded,
+                color: context.danger,
+                size: 18,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   message,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: context.danger,
-                        fontWeight: FontWeight.w600,
                       ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
+          const SizedBox(height: 8),
+          TextButton.icon(
             onPressed: onRetry,
             icon: const Icon(Icons.refresh_rounded, size: 18),
             label: const Text('Coba lagi'),
@@ -899,78 +693,34 @@ class _ErrorPanel extends StatelessWidget {
   }
 }
 
-class _HeroNavButton extends StatelessWidget {
-  const _HeroNavButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: SizedBox(
-          width: 36,
-          height: 36,
-          child: Icon(icon, color: Colors.white, size: 22),
-        ),
-      ),
-    );
-  }
-}
-
 class _ProgressBar extends StatelessWidget {
-  const _ProgressBar({
-    required this.value,
-    required this.color,
-    this.height = 8,
-  });
+  const _ProgressBar({required this.value});
   final double value;
-  final Color color;
-  final double height;
 
   @override
   Widget build(BuildContext context) {
     final v = value.isNaN ? 0.0 : value.clamp(0.0, 1.0).toDouble();
     return ClipRRect(
-      borderRadius: BorderRadius.circular(999),
+      borderRadius: BorderRadius.circular(4),
       child: LinearProgressIndicator(
         value: v,
-        minHeight: height,
-        backgroundColor: context.border.withValues(alpha: 0.5),
-        valueColor: AlwaysStoppedAnimation<Color>(color),
+        minHeight: 6,
+        backgroundColor: context.border.withValues(alpha: 0.6),
+        valueColor: AlwaysStoppedAnimation<Color>(context.accentText),
       ),
     );
   }
 }
 
 class _StatTile extends StatelessWidget {
-  const _StatTile({
-    required this.label,
-    required this.value,
-    required this.icon,
-    required this.color,
-    required this.background,
-    this.progress,
-  });
+  const _StatTile({required this.label, required this.value});
   final String label;
   final String value;
-  final IconData icon;
-  final Color color;
-  final Color background;
-  final double? progress;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: context.surface,
         borderRadius: BorderRadius.circular(12),
@@ -979,49 +729,26 @@ class _StatTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: background,
-                  borderRadius: BorderRadius.circular(8),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.inkSecondary,
                 ),
-                child: Icon(icon, size: 15, color: color),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: context.inkSecondary,
-                        letterSpacing: 0.4,
-                      ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               value,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 19,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 22,
                     color: context.ink,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
             ),
           ),
-          if (progress != null) ...[
-            const SizedBox(height: 8),
-            _ProgressBar(value: progress!, color: color, height: 6),
-          ],
         ],
       ),
     );
@@ -1079,8 +806,10 @@ class _SummaryTiles extends StatelessWidget {
           final progressEntries =
               entries.where((e) => e.note != '__target__').toList();
           final target = targetEntry?.targetValue ?? 0;
-          final actual =
-              progressEntries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+          final actual = progressEntries.fold<double>(
+            0,
+            (s, e) => s + (e.actualValue ?? 0),
+          );
           if (target > 0) progressList.add(actual / target);
           break;
       }
@@ -1092,53 +821,19 @@ class _SummaryTiles extends StatelessWidget {
     }
 
     final tiles = <Widget>[
-      _StatTile(
-        label: 'INDIKATOR',
-        value: '${assignments.length}',
-        icon: Icons.layers_outlined,
-        color: context.accentText,
-        background: context.accentSubtle,
-      ),
+      _StatTile(label: 'Indikator', value: '${assignments.length}'),
       if (avgPct != null)
-        _StatTile(
-          label: 'PROGRESS',
-          value: '${avgPct.round()}%',
-          icon: Icons.speed_rounded,
-          color: AppColors.success,
-          background: AppColors.successSubtle,
-          progress: avgPct / 100,
-        ),
+        _StatTile(label: 'Progress', value: formatPercent(avgPct)),
       if (hasProject)
-        _StatTile(
-          label: 'TOTAL CLOSING',
-          value: formatRupiah(closingTotal),
-          icon: Icons.payments_outlined,
-          color: AppColors.accent,
-          background: AppColors.accentSubtle,
-        ),
+        _StatTile(label: 'Total closing', value: formatRupiah(closingTotal)),
       if (hasClient)
-        _StatTile(
-          label: 'CLIENT BARU',
-          value: '$clientCount',
-          icon: Icons.person_add_alt_1_outlined,
-          color: AppColors.annualLeaveInk,
-          background: AppColors.annualLeaveFill,
-        ),
+        _StatTile(label: 'Client baru', value: '$clientCount'),
       if (dailyTotal > 0)
-        _StatTile(
-          label: 'TUGAS SELESAI',
-          value: '$dailyDone/$dailyTotal',
-          icon: Icons.task_alt_rounded,
-          color: AppColors.warning,
-          background: AppColors.warningSubtle,
-        ),
+        _StatTile(label: 'Tugas selesai', value: '$dailyDone/$dailyTotal'),
       if (percentValue != null)
         _StatTile(
-          label: 'KEUNTUNGAN',
-          value: '${formatNumber(percentValue)}%',
-          icon: Icons.percent_rounded,
-          color: AppColors.permissionInk,
-          background: AppColors.permissionFill,
+          label: 'Keuntungan',
+          value: formatPercent(percentValue),
         ),
     ];
 
@@ -1147,7 +842,7 @@ class _SummaryTiles extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
-        final cols = w >= 780 ? 4 : 2;
+        final cols = w >= 720 ? 3 : 2;
         const spacing = 12.0;
         final itemWidth = (w - spacing * (cols - 1)) / cols;
         return Wrap(
@@ -1169,25 +864,24 @@ class _MiniStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: BoxDecoration(
-        color: context.surfaceMuted,
-        borderRadius: BorderRadius.circular(8),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(right: 20, bottom: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.inkSecondary,
+                  fontSize: 12,
+                ),
           ),
-          const SizedBox(height: 1),
+          const SizedBox(height: 2),
           Text(
             value,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
           ),
@@ -1197,8 +891,8 @@ class _MiniStat extends StatelessWidget {
   }
 }
 
-/// Form ringkas "KPI Hari Ini": semua indikator Tugas Harian milik
-/// karyawan, diisi sekaligus untuk satu tanggal lalu disimpan sekaligus.
+/// Form "KPI hari ini": semua indikator tugas harian diisi sekaligus untuk
+/// satu tanggal lalu disimpan dengan satu tombol.
 class _DailyFormCard extends StatefulWidget {
   const _DailyFormCard({
     super.key,
@@ -1343,7 +1037,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'KPI ${DateFormatId.dayMonthYear(widget.date)} tersimpan.',
+            'KPI ${DateFormatId.dayMonthYear(widget.date)} tersimpan',
           ),
         ),
       );
@@ -1368,6 +1062,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
           )
         : null;
     final achieved = hasTarget && actual != null && actual >= target;
+    final entity = a.entityName ?? '';
 
     return Container(
       margin: const EdgeInsets.only(top: 8),
@@ -1379,58 +1074,37 @@ class _DailyFormCardState extends State<_DailyFormCard> {
       child: Row(
         children: [
           Container(
-            width: 34,
-            height: 34,
+            width: 32,
+            height: 32,
             decoration: BoxDecoration(
-              color: style.background,
+              color: context.surface,
               borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: context.border),
             ),
-            child: Icon(style.icon, size: 17, color: style.color),
+            child: Icon(style.icon, size: 17, color: context.inkSecondary),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        a.title,
-                        style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if ((a.entityName ?? '').isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: style.background,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          a.entityName!,
-                          style: TextStyle(
-                            color: style.color,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+                Text(
+                  entity.isEmpty ? a.title : '${a.title} · $entity',
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 1),
+                const SizedBox(height: 2),
                 Text(
                   hasTarget
                       ? (achieved
-                          ? 'Target ${formatNumber(target)} • Tercapai'
+                          ? 'Target ${formatNumber(target)} · tercapai'
                           : 'Target ${formatNumber(target)}')
                       : 'Centang bila selesai',
                   style: textTheme.bodySmall?.copyWith(
                     color: achieved ? context.success : context.inkSecondary,
-                    fontWeight: achieved ? FontWeight.w600 : null,
                   ),
                 ),
               ],
@@ -1439,7 +1113,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
           const SizedBox(width: 8),
           if (hasTarget)
             SizedBox(
-              width: 84,
+              width: 80,
               child: TextField(
                 controller: ctrl,
                 enabled: widget.canEdit && !_saving,
@@ -1481,86 +1155,52 @@ class _DailyFormCardState extends State<_DailyFormCard> {
         color: context.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: context.border),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0A101828),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
       ),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: context.accentSubtle,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  Icons.today_rounded,
-                  size: 20,
-                  color: context.accentText,
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        Flexible(
-                          child: Text(
-                            'KPI Hari Ini',
-                            style: textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
+                        Text(
+                          'KPI hari ini',
+                          style: textTheme.titleMedium,
                         ),
                         const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
+                        Text(
+                          allFilled
+                              ? 'Tersimpan'
+                              : (filledCount > 0
+                                  ? '$filledCount/${widget.items.length} terisi'
+                                  : 'Belum diisi'),
+                          style: textTheme.bodySmall?.copyWith(
                             color: allFilled
-                                ? context.successSubtle
-                                : context.warningSubtle,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            allFilled
-                                ? 'Tersimpan'
-                                : (filledCount > 0
-                                    ? '$filledCount/${widget.items.length} terisi'
-                                    : 'Belum diisi'),
-                            style: TextStyle(
-                              color: allFilled
-                                  ? context.success
-                                  : context.warning,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
+                                ? context.success
+                                : context.warning,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Text(DateFormatId.longDate(widget.date),
-                        style: textTheme.bodySmall),
+                    Text(
+                      DateFormatId.longDate(widget.date),
+                      style: textTheme.bodySmall,
+                    ),
                   ],
                 ),
               ),
               if (widget.canEdit)
                 IconButton(
                   tooltip: 'Pilih tanggal',
+                  visualDensity: VisualDensity.compact,
                   onPressed: _saving ? null : widget.onPickDate,
                   icon: Icon(
                     Icons.event_outlined,
@@ -1572,44 +1212,45 @@ class _DailyFormCardState extends State<_DailyFormCard> {
           ),
           if (!widget.isToday)
             Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: widget.onBackToToday,
-                icon: const Icon(Icons.today_rounded, size: 16),
-                label: const Text('Kembali ke hari ini'),
+                child: const Text('Kembali ke hari ini'),
               ),
             ),
           if (!widget.canEdit)
             Padding(
-              padding: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Belum bisa mengisi KPI untuk tanggal mendatang.',
+                'Belum bisa mengisi KPI untuk tanggal mendatang',
                 style: textTheme.bodySmall?.copyWith(color: context.danger),
               ),
             ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           for (final a in widget.items) _buildRow(context, a),
           if (_error != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             FormErrorBanner(message: _error!),
           ],
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: (_saving || !widget.canEdit) ? null : _save,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.save_outlined, size: 18),
-              label: Text(_saving ? 'Menyimpan…' : 'Simpan KPI Hari Ini'),
-            ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: (_saving || !widget.canEdit) ? null : _save,
+            icon: _saving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.save_outlined, size: 18),
+            label: Text(_saving ? 'Menyimpan…' : 'Simpan KPI hari ini'),
           ),
         ],
       ),
@@ -1622,6 +1263,7 @@ class _KpiCalendarCard extends StatelessWidget {
   const _KpiCalendarCard({
     required this.month,
     required this.dailyEntries,
+    required this.startDate,
     required this.selectedDate,
     required this.today,
     required this.onSelectDate,
@@ -1629,6 +1271,7 @@ class _KpiCalendarCard extends StatelessWidget {
 
   final DateTime month; // tanggal 1
   final Map<DateTime, int> dailyEntries;
+  final DateTime? startDate;
   final DateTime selectedDate;
   final DateTime today;
   final ValueChanged<DateTime> onSelectDate;
@@ -1671,20 +1314,14 @@ class _KpiCalendarCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
-                Icons.calendar_month_outlined,
-                size: 18,
-                color: context.inkSecondary,
-              ),
-              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Status Pengisian Harian',
-                  style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  'Status pengisian harian',
+                  style: textTheme.titleMedium,
                 ),
               ),
               _LegendDot(color: context.success, label: 'Terisi'),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               _LegendDot(color: context.danger, label: 'Terlewat'),
             ],
           ),
@@ -1696,9 +1333,8 @@ class _KpiCalendarCard extends StatelessWidget {
                   child: Center(
                     child: Text(
                       _weekdays[i],
-                      style: textTheme.labelSmall?.copyWith(
-                        fontSize: 10.5,
-                        letterSpacing: 0.3,
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 12,
                         color: i >= 5
                             ? context.inkTertiary
                             : context.inkSecondary,
@@ -1712,7 +1348,7 @@ class _KpiCalendarCard extends StatelessWidget {
           ...rows,
           const SizedBox(height: 10),
           Text(
-            'Ketuk tanggal untuk melihat / mengisi KPI hari tersebut.',
+            'Ketuk tanggal untuk melihat atau mengisi KPI hari tersebut',
             style: textTheme.bodySmall?.copyWith(fontSize: 12),
           ),
         ],
@@ -1722,11 +1358,13 @@ class _KpiCalendarCard extends StatelessWidget {
 
   Widget _cell(BuildContext context, int dayOffset, int daysInMonth) {
     if (dayOffset < 0 || dayOffset >= daysInMonth) {
-      return const SizedBox(height: 38);
+      return const SizedBox(height: 36);
     }
     final date = DateTime(month.year, month.month, dayOffset + 1);
     final isFuture = date.isAfter(today);
     final isWeekend = WorkCalendar.isWeekend(date);
+    final beforeStart =
+        startDate != null && date.isBefore(startDate!);
     final filled = dailyEntries[date] != null;
     final isToday = WorkCalendar.isSameDay(date, today);
     final selected = WorkCalendar.isSameDay(date, selectedDate);
@@ -1738,7 +1376,7 @@ class _KpiCalendarCard extends StatelessWidget {
       bg = context.successSubtle;
       fg = context.success;
       statusLabel = 'terisi';
-    } else if (isFuture || isWeekend) {
+    } else if (isFuture || isWeekend || beforeStart) {
       bg = context.surfaceMuted;
       fg = context.inkTertiary;
       statusLabel = isFuture ? 'mendatang' : 'libur';
@@ -1756,43 +1394,31 @@ class _KpiCalendarCard extends StatelessWidget {
       button: !isFuture,
       label: '${date.day} ${DateFormatId.monthName(date.month)}, $statusLabel',
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(6),
         onTap: isFuture ? null : () => onSelectDate(date),
         child: Container(
-          height: 38,
+          height: 36,
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(6),
             border: Border.all(
               color: selected
                   ? context.accentText
                   : (isToday
                       ? context.accentText.withValues(alpha: 0.5)
                       : Colors.transparent),
-              width: selected ? 2 : 1,
+              width: selected ? 1.6 : 1,
             ),
           ),
           alignment: Alignment.center,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                '${date.day}',
-                style: TextStyle(
-                  color: fg,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
-                  height: 1.1,
-                ),
-              ),
-              if (filled)
-                Container(
-                  width: 4,
-                  height: 4,
-                  margin: const EdgeInsets.only(top: 3),
-                  decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
-                ),
-            ],
+          child: Text(
+            '${date.day}',
+            style: TextStyle(
+              color: fg,
+              fontWeight: FontWeight.w600,
+              fontSize: 12.5,
+              height: 1.1,
+            ),
           ),
         ),
       ),
@@ -1816,7 +1442,10 @@ class _LegendDot extends StatelessWidget {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 4),
-        Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11)),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 12),
+        ),
       ],
     );
   }
@@ -1849,96 +1478,65 @@ class _ComplianceCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: context.accentSubtle,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  Icons.fact_check_outlined,
-                  size: 20,
-                  color: context.accentText,
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Kepatuhan KPI Harian',
-                      style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                    ),
+                    Text('Kepatuhan KPI harian', style: textTheme.titleMedium),
                     const SizedBox(height: 2),
                     Text(
                       date == null
                           ? 'Hari ini'
-                          : 'Hari ini, ${DateFormatId.dayMonthYear(date)} • ketuk nama untuk lihat KPI',
+                          : '${DateFormatId.dayMonthYear(date)} · ketuk nama untuk lihat KPI',
                       style: textTheme.bodySmall,
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
+              Text(
+                '$complete/${items.length} sudah isi',
+                style: textTheme.bodySmall?.copyWith(
                   color: complete == items.length
-                      ? context.successSubtle
-                      : context.warningSubtle,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$complete/${items.length}',
-                  style: textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: complete == items.length
-                        ? context.success
-                        : context.warning,
-                  ),
+                      ? context.success
+                      : context.warning,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           for (final it in items)
             InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: () => onSelectEmployee(it.username),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
                 child: Row(
                   children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: it.isComplete
-                            ? context.successSubtle
-                            : context.warningSubtle,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        it.isComplete
-                            ? Icons.check_rounded
-                            : Icons.priority_high_rounded,
-                        size: 15,
-                        color: it.isComplete ? context.success : context.warning,
-                      ),
+                    Icon(
+                      it.isComplete
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 18,
+                      color: it.isComplete
+                          ? context.success
+                          : context.inkTertiary,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         it.fullName,
-                        style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                     Text(
                       it.isComplete ? 'Sudah' : '${it.filled}/${it.total}',
                       style: textTheme.bodySmall?.copyWith(
-                        color: it.isComplete ? context.success : context.warning,
-                        fontWeight: FontWeight.w700,
+                        color: it.isComplete
+                            ? context.success
+                            : context.inkSecondary,
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -1951,6 +1549,156 @@ class _ComplianceCard extends StatelessWidget {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _KpiGroup {
+  const _KpiGroup({
+    required this.id,
+    required this.name,
+    required this.assignments,
+  });
+  final String id;
+  final String name;
+  final List<KpiAssignment> assignments;
+}
+
+/// Header grup per perusahaan: nama perusahaan + ringkasan target/progress.
+class _EntityGroupHeader extends StatelessWidget {
+  const _EntityGroupHeader({required this.group});
+  final _KpiGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    var currencyTarget = 0.0;
+    var currencyActual = 0.0;
+    var countTarget = 0.0;
+    var countActual = 0.0;
+
+    for (final a in group.assignments) {
+      final entries = a.entries;
+      if (a.kind == 'project') {
+        final targetEntry =
+            entries.where((e) => e.note == '__target__').firstOrNull;
+        currencyTarget += targetEntry?.targetValue ?? 0;
+        currencyActual += entries
+            .where((e) => e.note != '__target__')
+            .fold<double>(0, (s, e) => s + e.amount);
+      } else if (a.kind == 'monthly_target') {
+        final targetEntry =
+            entries.where((e) => e.note == '__target__').firstOrNull;
+        currencyTarget += targetEntry?.targetValue ?? 0;
+        currencyActual += entries
+            .where((e) => e.note != '__target__')
+            .fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+      } else if (a.kind == 'daily_task') {
+        countTarget +=
+            entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
+        countActual +=
+            entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
+      }
+    }
+
+    final isUmum = group.id == '__umum__';
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isUmum
+                    ? Icons.person_outline_rounded
+                    : Icons.apartment_rounded,
+                size: 18,
+                color: context.inkSecondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  group.name,
+                  style: textTheme.titleMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text(
+                '${group.assignments.length} indikator',
+                style: textTheme.bodySmall,
+              ),
+            ],
+          ),
+          if (currencyTarget > 0) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Closing ${formatRupiah(currencyActual)} dari ${formatRupiah(currencyTarget)}',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: context.ink,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  formatPercent(currencyActual / currencyTarget * 100),
+                  style: textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: context.accentText,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            _ProgressBar(value: currencyActual / currencyTarget),
+          ] else if (currencyActual > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Closing ${formatRupiah(currencyActual)}',
+              style: textTheme.bodySmall?.copyWith(
+                color: context.ink,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+          if (countTarget > 0) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Aktivitas ${formatNumber(countActual)} dari ${formatNumber(countTarget)}',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: context.ink,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  formatPercent(countActual / countTarget * 100),
+                  style: textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: context.accentText,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            _ProgressBar(value: countActual / countTarget),
+          ],
         ],
       ),
     );
@@ -2001,13 +1749,6 @@ class _AssignmentCard extends StatelessWidget {
         color: context.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: context.border),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0A101828),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -2019,13 +1760,17 @@ class _AssignmentCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 40,
-                  height: 40,
+                  width: 36,
+                  height: 36,
                   decoration: BoxDecoration(
-                    color: style.background,
-                    borderRadius: BorderRadius.circular(10),
+                    color: context.surfaceMuted,
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Icon(style.icon, size: 20, color: style.color),
+                  child: Icon(
+                    style.icon,
+                    size: 18,
+                    color: context.inkSecondary,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -2035,54 +1780,17 @@ class _AssignmentCard extends StatelessWidget {
                       Text(
                         assignment.title,
                         style: textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: style.background,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              style.label,
-                              style: TextStyle(
-                                color: style.color,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (assignment.kind == 'daily_task' &&
-                              assignment.dailyTarget != null &&
-                              assignment.dailyTarget! > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: context.surfaceMuted,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                'Target ${formatNumber(assignment.dailyTarget!)}/hari',
-                                style: TextStyle(
-                                  color: context.inkSecondary,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                        ],
+                      const SizedBox(height: 2),
+                      Text(
+                        assignment.kind == 'daily_task' &&
+                                assignment.dailyTarget != null &&
+                                assignment.dailyTarget! > 0
+                            ? '${style.label} · target ${formatNumber(assignment.dailyTarget!)}/hari'
+                            : style.label,
+                        style: textTheme.bodySmall,
                       ),
                     ],
                   ),
@@ -2094,7 +1802,7 @@ class _AssignmentCard extends StatelessWidget {
                     onPressed: onEditAssignment,
                     icon: Icon(
                       Icons.edit_outlined,
-                      size: 20,
+                      size: 18,
                       color: context.inkSecondary,
                     ),
                   ),
@@ -2105,8 +1813,8 @@ class _AssignmentCard extends StatelessWidget {
                     onPressed: onDeleteAssignment,
                     icon: Icon(
                       Icons.delete_outline_rounded,
-                      size: 20,
-                      color: context.inkTertiary,
+                      size: 18,
+                      color: context.inkSecondary,
                     ),
                   )
                 else
@@ -2115,18 +1823,21 @@ class _AssignmentCard extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-            child: _metricBlock(context, style.color),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: _metricBlock(context),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           if (visible.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
               child: Row(
                 children: [
                   Text(
-                    'RIWAYAT INPUT',
-                    style: textTheme.labelSmall?.copyWith(letterSpacing: 0.6),
+                    'Riwayat input',
+                    style: textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: context.inkSecondary,
+                    ),
                   ),
                   const Spacer(),
                   Text(
@@ -2136,13 +1847,13 @@ class _AssignmentCard extends StatelessWidget {
                 ],
               ),
             ),
-            for (final e in visible) _entryRow(context, e, style),
-            const SizedBox(height: 6),
+            for (final e in visible) _entryRow(context, e),
+            const SizedBox(height: 8),
           ] else
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Text(
-                'Belum ada input untuk bulan ini.',
+                'Belum ada input untuk bulan ini',
                 style: textTheme.bodySmall,
               ),
             ),
@@ -2153,10 +1864,6 @@ class _AssignmentCard extends StatelessWidget {
                     width: double.infinity,
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: style.color,
-                        side: BorderSide(
-                          color: style.color.withValues(alpha: 0.45),
-                        ),
                         minimumSize: const Size(0, 44),
                       ),
                       onPressed: onAdd,
@@ -2165,7 +1872,7 @@ class _AssignmentCard extends StatelessWidget {
                     ),
                   )
                 : Text(
-                    'Indikator ini diisi oleh admin / manajemen.',
+                    'Indikator ini diisi oleh admin / manajemen',
                     style: textTheme.bodySmall,
                   ),
           ),
@@ -2174,9 +1881,16 @@ class _AssignmentCard extends StatelessWidget {
     );
   }
 
-  Widget _metricBlock(BuildContext context, Color accent) {
+  Widget _metricBlock(BuildContext context) {
     final entries = assignment.entries;
     final textTheme = Theme.of(context).textTheme;
+    final figureStyle = textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.w600,
+      fontSize: 24,
+      color: context.ink,
+      height: 1.15,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
 
     if (assignment.kind == 'project') {
       final targetEntry =
@@ -2201,20 +1915,12 @@ class _AssignmentCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Total Closing', style: textTheme.bodySmall),
+                    Text('Total closing', style: textTheme.bodySmall),
                     const SizedBox(height: 2),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
-                      child: Text(
-                        formatRupiah(total),
-                        style: textTheme.headlineSmall?.copyWith(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                          color: accent,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                      child: Text(formatRupiah(total), style: figureStyle),
                     ),
                     if (target > 0) ...[
                       const SizedBox(height: 2),
@@ -2226,37 +1932,32 @@ class _AssignmentCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (pct != null)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: context.successSubtle,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${(pct * 100).round()}%',
-                    style: textTheme.labelMedium?.copyWith(
-                      color: context.success,
-                      fontWeight: FontWeight.w700,
-                    ),
+              if (pct != null) ...[
+                const SizedBox(width: 12),
+                Text(
+                  formatPercent(pct * 100),
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: context.accentText,
                   ),
                 ),
+              ],
             ],
           ),
           if (pct != null) ...[
             const SizedBox(height: 10),
-            _ProgressBar(value: pct, color: accent),
+            _ProgressBar(value: pct),
           ],
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
             children: [
               if (target > 0)
-                _MiniStat(label: 'Sisa target', value: formatRupiah(remaining)),
+                _MiniStat(
+                  label: 'Sisa target',
+                  value: formatRupiah(remaining),
+                ),
               _MiniStat(
-                label: 'Rata-rata / project',
+                label: 'Rata-rata closing',
                 value: projectEntries.isEmpty ? '-' : formatRupiah(avg),
               ),
               _MiniStat(
@@ -2274,15 +1975,7 @@ class _AssignmentCard extends StatelessWidget {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Text(
-            '${entries.length}',
-            style: textTheme.headlineSmall?.copyWith(
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              color: accent,
-              height: 1,
-            ),
-          ),
+          Text('${entries.length}', style: figureStyle),
           const SizedBox(width: 8),
           Padding(
             padding: const EdgeInsets.only(bottom: 3),
@@ -2297,15 +1990,7 @@ class _AssignmentCard extends StatelessWidget {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Text(
-            v == null ? '-' : '${formatNumber(v)}%',
-            style: textTheme.headlineSmall?.copyWith(
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              color: accent,
-              height: 1,
-            ),
-          ),
+          Text(v == null ? '-' : formatPercent(v), style: figureStyle),
           const SizedBox(width: 8),
           Padding(
             padding: const EdgeInsets.only(bottom: 3),
@@ -2333,13 +2018,8 @@ class _AssignmentCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      pct == null ? '-' : '${(pct * 100).round()}%',
-                      style: textTheme.headlineSmall?.copyWith(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                        color: accent,
-                        height: 1.1,
-                      ),
+                      pct == null ? '-' : formatPercent(pct * 100),
+                      style: figureStyle,
                     ),
                     const SizedBox(height: 2),
                     Text('Pencapaian bulan ini', style: textTheme.bodySmall),
@@ -2351,7 +2031,9 @@ class _AssignmentCard extends StatelessWidget {
                 children: [
                   Text(
                     '$done/${entries.length}',
-                    style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   Text('hari selesai', style: textTheme.bodySmall),
                 ],
@@ -2360,15 +2042,16 @@ class _AssignmentCard extends StatelessWidget {
           ),
           if (pct != null) ...[
             const SizedBox(height: 10),
-            _ProgressBar(value: pct, color: accent),
-            const SizedBox(height: 10),
+            _ProgressBar(value: pct),
           ],
+          const SizedBox(height: 12),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
             children: [
-              _MiniStat(label: 'Total Target', value: formatNumber(target)),
-              _MiniStat(label: 'Total Realisasi', value: formatNumber(actual)),
+              _MiniStat(label: 'Total target', value: formatNumber(target)),
+              _MiniStat(
+                label: 'Total realisasi',
+                value: formatNumber(actual),
+              ),
             ],
           ),
         ],
@@ -2402,16 +2085,7 @@ class _AssignmentCard extends StatelessWidget {
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
-                      child: Text(
-                        formatRupiah(actual),
-                        style: textTheme.headlineSmall?.copyWith(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                          color: accent,
-                          height: 1.1,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                      child: Text(formatRupiah(actual), style: figureStyle),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -2423,31 +2097,24 @@ class _AssignmentCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (pct != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: context.successSubtle,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${(pct * 100).round()}%',
-                    style: textTheme.labelMedium?.copyWith(
-                      color: context.success,
-                      fontWeight: FontWeight.w700,
-                    ),
+              if (pct != null) ...[
+                const SizedBox(width: 12),
+                Text(
+                  formatPercent(pct * 100),
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: context.accentText,
                   ),
                 ),
+              ],
             ],
           ),
           if (pct != null) ...[
             const SizedBox(height: 10),
-            _ProgressBar(value: pct, color: accent),
+            _ProgressBar(value: pct),
           ],
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
             children: [
               _MiniStat(
                 label: 'Target',
@@ -2469,15 +2136,7 @@ class _AssignmentCard extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Text(
-          '${entries.length}',
-          style: textTheme.headlineSmall?.copyWith(
-            fontSize: 26,
-            fontWeight: FontWeight.w700,
-            color: accent,
-            height: 1,
-          ),
-        ),
+        Text('${entries.length}', style: figureStyle),
         const SizedBox(width: 8),
         Padding(
           padding: const EdgeInsets.only(bottom: 3),
@@ -2488,29 +2147,25 @@ class _AssignmentCard extends StatelessWidget {
   }
 
   Widget _adminTargetButton(BuildContext context, bool hasTarget) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        style: TextButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          minimumSize: const Size(0, 32),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        onPressed: onSetTarget,
-        icon: Icon(Icons.flag_outlined, size: 16, color: context.accentText),
-        label: Text(
-          hasTarget ? 'Ubah target bulanan' : 'Set target bulanan',
-          style: TextStyle(
-            color: context.accentText,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
+          onPressed: onSetTarget,
+          icon: const Icon(Icons.flag_outlined, size: 16),
+          label: Text(hasTarget ? 'Ubah target bulanan' : 'Set target bulanan'),
         ),
       ),
     );
   }
 
-  Widget _entryRow(BuildContext context, KpiEntry e, KpiKindStyle style) {
+  Widget _entryRow(BuildContext context, KpiEntry e) {
     final textTheme = Theme.of(context).textTheme;
     final Widget leading;
     final Widget content;
@@ -2533,8 +2188,7 @@ class _AssignmentCard extends StatelessWidget {
         trailing = Text(
           formatRupiah(e.amount),
           style: textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: style.color,
+            fontWeight: FontWeight.w600,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         );
@@ -2550,22 +2204,19 @@ class _AssignmentCard extends StatelessWidget {
       case 'percent_admin':
         leading = _entryIcon(context, Icons.percent_rounded);
         content = Text(
-          'Diisi oleh admin • ${DateFormatId.shortDate(e.createdAt)}',
+          'Diisi oleh admin · ${DateFormatId.shortDate(e.createdAt)}',
           style: textTheme.bodySmall,
         );
         trailing = Text(
-          e.percentValue == null ? '-' : '${formatNumber(e.percentValue!)}%',
-          style: textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: style.color,
-          ),
+          e.percentValue == null ? '-' : formatPercent(e.percentValue!),
+          style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
         );
         break;
       case 'daily_task':
         final date = e.entryDate ?? e.createdAt;
         leading = Container(
-          width: 38,
-          height: 38,
+          width: 36,
+          height: 36,
           decoration: BoxDecoration(
             color: context.surfaceMuted,
             borderRadius: BorderRadius.circular(8),
@@ -2576,7 +2227,7 @@ class _AssignmentCard extends StatelessWidget {
               Text(
                 '${date.day}',
                 style: textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                   height: 1.1,
                 ),
               ),
@@ -2597,12 +2248,12 @@ class _AssignmentCard extends StatelessWidget {
                 e.note,
                 style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
               ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 1),
             Text(
               [
                 if (target != null) 'Target ${formatNumber(target)}',
                 if (actual != null) 'Realisasi ${formatNumber(actual)}',
-              ].join('  •  '),
+              ].join('  ·  '),
               style: textTheme.bodySmall,
             ),
           ],
@@ -2611,7 +2262,7 @@ class _AssignmentCard extends StatelessWidget {
           e.isDone
               ? Icons.check_circle_rounded
               : Icons.radio_button_unchecked_rounded,
-          size: 20,
+          size: 18,
           color: e.isDone ? context.success : context.inkTertiary,
         );
         break;
@@ -2622,7 +2273,7 @@ class _AssignmentCard extends StatelessWidget {
           children: [
             Text(
               formatRupiah(e.actualValue ?? 0),
-              style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+              style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
             ),
             if (e.note.isNotEmpty)
               Text(e.note, style: textTheme.bodySmall),
@@ -2637,10 +2288,10 @@ class _AssignmentCard extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 9, 8, 9),
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
       decoration: BoxDecoration(
         border: Border(
-          top: BorderSide(color: context.border.withValues(alpha: 0.7)),
+          top: BorderSide(color: context.border.withValues(alpha: 0.8)),
         ),
       ),
       child: Row(
@@ -2674,8 +2325,8 @@ class _AssignmentCard extends StatelessWidget {
 
   Widget _entryIcon(BuildContext context, IconData icon) {
     return Container(
-      width: 38,
-      height: 38,
+      width: 36,
+      height: 36,
       decoration: BoxDecoration(
         color: context.surfaceMuted,
         borderRadius: BorderRadius.circular(8),

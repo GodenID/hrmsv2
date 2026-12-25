@@ -70,7 +70,7 @@ Router kpiRouter(Db db, Config cfg) {
   Future<List<Map<String, dynamic>>> _assignmentsWithEntries(TxSession tx, String username, DateTime monthStart) async {
     final as = await tx.execute(Sql.named('''
       SELECT a.id, a.username, a.title, a.kind, a.created_by, a.created_at, a.daily_target,
-             a.entity_id, en.name AS entity_name, u.full_name
+             a.entity_id, a.template_id, en.name AS entity_name, u.full_name
       FROM kpi_assignments a
       JOIN users u ON u.username = a.username
       LEFT JOIN kpi_companies en ON en.id = a.entity_id
@@ -96,6 +96,7 @@ Router kpiRouter(Db db, Config cfg) {
         'dailyTarget': _num(a['daily_target']),
         'entityId': a['entity_id'] == null ? null : a['entity_id'].toString(),
         'entityName': a['entity_name'],
+        'templateId': a['template_id'] == null ? null : a['template_id'].toString(),
         'createdBy': a['created_by'],
         'createdAt': isoUtc(a['created_at'] as DateTime),
         'entries': entries,
@@ -103,6 +104,269 @@ Router kpiRouter(Db db, Config cfg) {
     }
     return out;
   }
+
+  Map<String, dynamic> templateItemJson(Map<String, dynamic> m) => {
+    'id': (m['id'] as Object).toString(),
+    'title': m['title'],
+    'kind': m['kind'],
+    'dailyTarget': _num(m['daily_target']),
+    'sortOrder': (m['sort_order'] as num?)?.toInt() ?? 0,
+  };
+
+  Future<Map<String, dynamic>> loadTemplate(String id) async {
+    final rs = await db.pool.execute(Sql.named('''
+      SELECT t.id, t.division, t.name, t.active, t.created_by, t.created_at,
+             d.label AS division_label
+      FROM kpi_templates t
+      LEFT JOIN divisions d ON d.code = t.division
+      WHERE t.id = @id::uuid
+    '''), parameters: {'id': id});
+    if (rs.isEmpty) throw const _Http(404, 'Template tidak ditemukan.');
+    final t = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+    final items = await db.pool.execute(Sql.named('''
+      SELECT id, title, kind, daily_target, sort_order
+      FROM kpi_template_items
+      WHERE template_id = @id::uuid
+      ORDER BY sort_order ASC, created_at ASC
+    '''), parameters: {'id': id});
+    final applied = await db.pool.execute(Sql.named(
+      'SELECT COUNT(*)::int AS c FROM kpi_assignments WHERE template_id = @id::uuid'),
+      parameters: {'id': id});
+    return {
+      'id': (t['id'] as Object).toString(),
+      'division': t['division'],
+      'divisionLabel': t['division_label'] ?? t['division'],
+      'name': t['name'],
+      'active': t['active'] == true,
+      'createdBy': t['created_by'],
+      'createdAt': isoUtc(t['created_at'] as DateTime),
+      'appliedCount': (applied.first.toColumnMap()['c'] as num?)?.toInt() ?? 0,
+      'items': [
+        for (final row in items)
+          templateItemJson(row.toColumnMap().map((k, v) => MapEntry(k.toString(), v))),
+      ],
+    };
+  }
+
+  Future<Map<String, dynamic>> saveTemplate(
+    Map<String, dynamic> actor,
+    Map<String, dynamic> body,
+    String? id,
+  ) async {
+    final division = (body['division'] as String? ?? '').trim();
+    final name = (body['name'] as String? ?? '').trim();
+    final active = body['active'] is bool ? body['active'] as bool : true;
+    final rawItems = body['items'];
+    if (division.isEmpty) throw const _Http(400, 'Divisi wajib dipilih.');
+    if (name.length < 2 || name.length > 80) {
+      throw const _Http(400, 'Nama template 2-80 karakter.');
+    }
+    if (rawItems is! List || rawItems.isEmpty) {
+      throw const _Http(400, 'Minimal satu indikator.');
+    }
+    if (rawItems.length > 15) {
+      throw const _Http(400, 'Maksimal 15 indikator per template.');
+    }
+    final div = await db.pool.execute(Sql.named(
+      'SELECT code FROM divisions WHERE code=@c'),
+      parameters: {'c': division});
+    if (div.isEmpty) throw const _Http(404, 'Divisi tidak ditemukan.');
+
+    const allowed = {'project', 'client', 'percent_admin', 'note', 'daily_task', 'monthly_target'};
+    final items = <Map<String, dynamic>>[];
+    for (final raw in rawItems) {
+      if (raw is! Map) throw const _Http(400, 'Data indikator tidak valid.');
+      final title = (raw['title'] as String? ?? '').trim();
+      final kind = (raw['kind'] as String? ?? '').trim();
+      final dailyTarget = raw['dailyTarget'] == null
+          ? null
+          : double.tryParse('${raw['dailyTarget']}');
+      if (title.isEmpty || !allowed.contains(kind)) {
+        throw const _Http(400, 'Nama & tipe indikator wajib diisi.');
+      }
+      if (dailyTarget != null && dailyTarget < 0) {
+        throw const _Http(400, 'Target harian tidak valid.');
+      }
+      items.add({
+        'title': title,
+        'kind': kind,
+        'dailyTarget': kind == 'daily_task' ? dailyTarget : null,
+      });
+    }
+
+    final templateId = await db.pool.runTx((tx) async {
+      String tid;
+      if (id == null) {
+        final rs = await tx.execute(Sql.named('''
+          INSERT INTO kpi_templates(division, name, active, created_by)
+          VALUES (@d, @n, @a, @by)
+          RETURNING id
+        '''), parameters: {
+          'd': division,
+          'n': name,
+          'a': active,
+          'by': actor['username'],
+        });
+        tid = rs.first[0].toString();
+      } else {
+        final rs = await tx.execute(Sql.named('''
+          UPDATE kpi_templates SET division=@d, name=@n, active=@a
+          WHERE id=@id::uuid RETURNING id
+        '''), parameters: {'id': id, 'd': division, 'n': name, 'a': active});
+        if (rs.isEmpty) throw const _Http(404, 'Template tidak ditemukan.');
+        tid = id;
+        await tx.execute(Sql.named(
+          'DELETE FROM kpi_template_items WHERE template_id=@id::uuid'),
+          parameters: {'id': tid});
+      }
+      for (var i = 0; i < items.length; i++) {
+        final it = items[i];
+        await tx.execute(Sql.named('''
+          INSERT INTO kpi_template_items(template_id, title, kind, daily_target, sort_order)
+          VALUES (@t::uuid, @title, @kind, @dt, @so)
+        '''), parameters: {
+          't': tid,
+          'title': it['title'],
+          'kind': it['kind'],
+          'dt': it['dailyTarget'],
+          'so': i,
+        });
+      }
+      return tid;
+    });
+    return loadTemplate(templateId);
+  }
+
+  r.get('/kpi/templates', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_canViewTeam(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final ids = await db.pool.execute(Sql.named(
+        'SELECT id FROM kpi_templates ORDER BY created_at ASC'));
+      final templates = <Map<String, dynamic>>[];
+      for (final row in ids) {
+        templates.add(await loadTemplate(row[0].toString()));
+      }
+      return json({'templates': templates});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.post('/kpi/templates', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      return json(await saveTemplate(u, body, null));
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.put('/kpi/templates/<id>', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      return json(await saveTemplate(u, body, id));
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.delete('/kpi/templates/<id>', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final rs = await db.pool.execute(Sql.named(
+        'DELETE FROM kpi_templates WHERE id=@id::uuid RETURNING id'),
+        parameters: {'id': id});
+      if (rs.isEmpty) return json({'error': 'Template tidak ditemukan.'}, status: 404);
+      return json({'ok': true});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.post('/kpi/templates/<id>/apply', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final body = await readJson(req);
+      final targetUsername = (body['username'] as String? ?? '').trim();
+      final tplRs = await db.pool.execute(Sql.named(
+        'SELECT id, division FROM kpi_templates WHERE id=@id::uuid'),
+        parameters: {'id': id});
+      if (tplRs.isEmpty) return json({'error': 'Template tidak ditemukan.'}, status: 404);
+      final division = (tplRs.first.toColumnMap()['division'] ?? '').toString();
+      final items = await db.pool.execute(Sql.named('''
+        SELECT title, kind, daily_target FROM kpi_template_items
+        WHERE template_id = @id::uuid
+        ORDER BY sort_order ASC, created_at ASC
+      '''), parameters: {'id': id});
+      if (items.isEmpty) return json({'error': 'Template belum punya indikator.'}, status: 400);
+
+      final users = targetUsername.isNotEmpty
+          ? await db.pool.execute(Sql.named(
+              'SELECT username FROM users WHERE username=@u AND active=true'),
+              parameters: {'u': targetUsername})
+          : await db.pool.execute(Sql.named(
+              'SELECT username FROM users WHERE division=@d AND active=true ORDER BY full_name ASC'),
+              parameters: {'d': division});
+      if (users.isEmpty) {
+        return json({'error': 'Tidak ada karyawan aktif di divisi ini.'}, status: 404);
+      }
+
+      var applied = 0;
+      var skipped = 0;
+      for (final row in users) {
+        final username = (row.toColumnMap()['username'] ?? '').toString();
+        for (final itemRow in items) {
+          final it = itemRow.toColumnMap();
+          final title = (it['title'] ?? '').toString();
+          final kind = (it['kind'] ?? '').toString();
+          final dup = await db.pool.execute(Sql.named('''
+            SELECT id FROM kpi_assignments
+            WHERE username=@u AND kind=@k AND lower(btrim(title))=lower(@t)
+            LIMIT 1
+          '''), parameters: {'u': username, 'k': kind, 't': title.trim().toLowerCase()});
+          if (dup.isNotEmpty) {
+            skipped++;
+            continue;
+          }
+          await db.pool.execute(Sql.named('''
+            INSERT INTO kpi_assignments(username, title, kind, created_by, daily_target, template_id)
+            VALUES (@u, @t, @k, @by, @dt, @tid::uuid)
+          '''), parameters: {
+            'u': username,
+            't': title,
+            'k': kind,
+            'by': u['username'],
+            'dt': kind == 'daily_task' ? _num(it['daily_target']) : null,
+            'tid': id,
+          });
+          applied++;
+        }
+      }
+      return json({'applied': applied, 'skipped': skipped});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.post('/kpi/templates/<id>/unapply', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      final rs = await db.pool.execute(Sql.named(
+        'DELETE FROM kpi_assignments WHERE template_id=@id::uuid RETURNING id'),
+        parameters: {'id': id});
+      return json({'removed': rs.length});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
 
   Map<String, dynamic> companyJson(Map<String, dynamic> r) => {
     'id': (r['id'] as Object).toString(),

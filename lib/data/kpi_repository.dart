@@ -49,6 +49,7 @@ class KpiAssignment {
     this.dailyTarget,
     this.entityId,
     this.entityName,
+    this.templateId,
     required this.createdBy,
     required this.createdAt,
     required this.entries,
@@ -63,6 +64,9 @@ class KpiAssignment {
   /// Perusahaan / entitas pemilik indikator (null = umum).
   final String? entityId;
   final String? entityName;
+
+  /// Template KPI asal indikator (null = dibuat manual).
+  final String? templateId;
   final String createdBy;
   final DateTime createdAt;
   final List<KpiEntry> entries;
@@ -72,6 +76,54 @@ class KpiMonthData {
   const KpiMonthData({required this.month, required this.assignments});
   final String month;
   final List<KpiAssignment> assignments;
+}
+
+/// Satu indikator di dalam template KPI.
+class KpiTemplateItem {
+  const KpiTemplateItem({
+    required this.id,
+    required this.title,
+    required this.kind,
+    this.dailyTarget,
+  });
+  final String id;
+  final String title;
+  final String kind;
+  final double? dailyTarget;
+}
+
+/// Draft indikator saat membuat/mengubah template.
+class KpiTemplateItemDraft {
+  const KpiTemplateItemDraft({
+    required this.title,
+    required this.kind,
+    this.dailyTarget,
+  });
+  final String title;
+  final String kind;
+  final double? dailyTarget;
+}
+
+/// Template KPI per divisi (mis. KPI Business Development).
+class KpiTemplate {
+  const KpiTemplate({
+    required this.id,
+    required this.division,
+    required this.divisionLabel,
+    required this.name,
+    required this.active,
+    required this.appliedCount,
+    required this.items,
+  });
+  final String id;
+  final String division;
+  final String divisionLabel;
+  final String name;
+  final bool active;
+
+  /// Jumlah indikator karyawan yang berasal dari template ini.
+  final int appliedCount;
+  final List<KpiTemplateItem> items;
 }
 
 /// Perusahaan/entitas pemilik indikator KPI (master data KPI).
@@ -126,6 +178,22 @@ abstract class KpiRepository {
     String? entityId,
   });
   Future<void> deleteAssignment({required AuthUser actor, required String id});
+  Future<List<KpiTemplate>> fetchTemplates(AuthUser actor);
+  Future<KpiTemplate> saveTemplate({
+    required AuthUser actor,
+    String? id,
+    required String division,
+    required String name,
+    required bool active,
+    required List<KpiTemplateItemDraft> items,
+  });
+  Future<void> deleteTemplate({required AuthUser actor, required String id});
+  Future<({int applied, int skipped})> applyTemplate({
+    required AuthUser actor,
+    required String id,
+    String? username,
+  });
+  Future<int> unapplyTemplate({required AuthUser actor, required String id});
   Future<List<KpiCompany>> fetchCompanies(AuthUser user);
   Future<KpiCompany> createCompany({required AuthUser actor, required String name});
   Future<KpiCompany> updateCompany({required AuthUser actor, required String id, required String name, required bool active});
@@ -196,6 +264,7 @@ class ApiKpiRepository implements KpiRepository {
         dailyTarget: (m['dailyTarget'] as num?)?.toDouble(),
         entityId: m['entityId']?.toString(),
         entityName: m['entityName']?.toString(),
+        templateId: m['templateId']?.toString(),
         createdBy: (m['createdBy'] ?? '').toString(),
         createdAt: apiDateTime(m['createdAt']),
         entries: [for (final e in (m['entries'] as List? ?? [])) _entry(Map<String, dynamic>.from(e as Map))],
@@ -241,6 +310,100 @@ class ApiKpiRepository implements KpiRepository {
   Future<void> deleteAssignment({required AuthUser actor, required String id}) async {
     final res = await _client.delete(Uri.parse('$_base/kpi/assignments/$id'), headers: await _h());
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+
+  KpiTemplate _template(Map<String, dynamic> m) => KpiTemplate(
+        id: (m['id'] ?? '').toString(),
+        division: (m['division'] ?? '').toString(),
+        divisionLabel: (m['divisionLabel'] ?? m['division'] ?? '').toString(),
+        name: (m['name'] ?? '').toString(),
+        active: m['active'] == true,
+        appliedCount: (m['appliedCount'] as num?)?.toInt() ?? 0,
+        items: [
+          for (final e in (m['items'] as List? ?? []))
+            () {
+              final x = Map<String, dynamic>.from(e as Map);
+              return KpiTemplateItem(
+                id: (x['id'] ?? '').toString(),
+                title: (x['title'] ?? '').toString(),
+                kind: (x['kind'] ?? '').toString(),
+                dailyTarget: (x['dailyTarget'] as num?)?.toDouble(),
+              );
+            }(),
+        ],
+      );
+
+  @override
+  Future<List<KpiTemplate>> fetchTemplates(AuthUser actor) async {
+    final res = await _client.get(Uri.parse('$_base/kpi/templates'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return [
+      for (final e in (m['templates'] as List? ?? []))
+        _template(Map<String, dynamic>.from(e as Map)),
+    ];
+  }
+
+  @override
+  Future<KpiTemplate> saveTemplate({
+    required AuthUser actor,
+    String? id,
+    required String division,
+    required String name,
+    required bool active,
+    required List<KpiTemplateItemDraft> items,
+  }) async {
+    final payload = jsonEncode({
+      'division': division,
+      'name': name,
+      'active': active,
+      'items': [
+        for (final it in items)
+          {
+            'title': it.title,
+            'kind': it.kind,
+            'dailyTarget': it.dailyTarget,
+          },
+      ],
+    });
+    final res = id == null
+        ? await _client.post(Uri.parse('$_base/kpi/templates'), headers: await _h(), body: payload)
+        : await _client.put(Uri.parse('$_base/kpi/templates/$id'), headers: await _h(), body: payload);
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _template(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> deleteTemplate({required AuthUser actor, required String id}) async {
+    final res = await _client.delete(Uri.parse('$_base/kpi/templates/$id'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+
+  @override
+  Future<({int applied, int skipped})> applyTemplate({
+    required AuthUser actor,
+    required String id,
+    String? username,
+  }) async {
+    final res = await _client.post(
+      Uri.parse('$_base/kpi/templates/$id/apply'),
+      headers: await _h(),
+      body: jsonEncode({'username': username ?? ''}),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return (
+      applied: (m['applied'] as num?)?.toInt() ?? 0,
+      skipped: (m['skipped'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  Future<int> unapplyTemplate({required AuthUser actor, required String id}) async {
+    final res = await _client.post(Uri.parse('$_base/kpi/templates/$id/unapply'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return (m['removed'] as num?)?.toInt() ?? 0;
   }
 
   KpiCompany _company(Map<String, dynamic> m) => KpiCompany(

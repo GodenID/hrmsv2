@@ -9,9 +9,10 @@ import '../../core/widgets/form_widgets.dart';
 import '../../data/auth_repository.dart';
 import '../../data/employee_repository.dart';
 import '../../data/kpi_repository.dart';
+import '../../data/master_data.dart';
 import 'kpi_kinds.dart';
 
-const BorderRadius _dialogRadius = BorderRadius.all(Radius.circular(16));
+const BorderRadius _dialogRadius = BorderRadius.all(Radius.circular(14));
 
 String _cleanError(Object e) =>
     e.toString().replaceFirst('Exception: ', '');
@@ -45,6 +46,13 @@ String formatRupiah(num v) {
 String formatNumber(double v) {
   if (v % 1 == 0) return v.toInt().toString();
   return v.toStringAsFixed(2);
+}
+
+/// Persentase format Indonesia: 18.5 -> "18,5%", 100 -> "100%".
+String formatPercent(double v) {
+  if (v % 1 == 0) return '${v.round()}%';
+  final s = v.toStringAsFixed(2).replaceAll('.', ',');
+  return '${s.replaceFirst(RegExp(r',?0+$'), '')}%';
 }
 
 /// Input angka rupiah: mengetik 100000000 -> tampil 100.000.000.
@@ -325,7 +333,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(_isEdit ? 'Ubah Indikator KPI' : 'Tambah Indikator KPI'),
+          Text(_isEdit ? 'Ubah indikator KPI' : 'Tambah indikator KPI'),
           const SizedBox(height: 3),
           Text(
             targetName.isEmpty ? '' : 'Untuk $targetName',
@@ -610,31 +618,23 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
     final style = kpiKindStyle(context, kind);
     final selected = _kind == kind;
     return Material(
-      color: selected ? style.background : context.surface,
-      borderRadius: BorderRadius.circular(10),
+      color: selected ? context.accentSubtle : context.surface,
+      borderRadius: BorderRadius.circular(8),
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         onTap: _saving ? null : () => setState(() => _kind = kind),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: selected ? style.color : context.border,
+              color: selected ? context.accentText : context.border,
               width: selected ? 1.5 : 1,
             ),
           ),
           child: Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: style.background,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(style.icon, size: 18, color: style.color),
-              ),
+              Icon(style.icon, size: 18, color: context.inkSecondary),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -643,7 +643,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                     Text(
                       style.label,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                           ),
                     ),
                     Text(
@@ -654,7 +654,11 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                 ),
               ),
               if (selected)
-                Icon(Icons.check_circle_rounded, size: 20, color: style.color),
+                Icon(
+                  Icons.check_circle_rounded,
+                  size: 18,
+                  color: context.accentText,
+                ),
             ],
           ),
         ),
@@ -776,7 +780,7 @@ class _MonthlyTargetDialogState extends State<_MonthlyTargetDialog> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Target Bulanan'),
+          const Text('Target bulanan'),
           const SizedBox(height: 3),
           Text(
             entity == null || entity.isEmpty
@@ -1045,15 +1049,7 @@ class _EntryDialogState extends State<_EntryDialog> {
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
       title: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: style.background,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(style.icon, size: 20, color: style.color),
-          ),
+          Icon(style.icon, size: 20, color: context.inkSecondary),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -1412,7 +1408,7 @@ class _ManageCompaniesDialogState extends State<_ManageCompaniesDialog> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
-        title: const Text('Ubah Nama Perusahaan'),
+        title: const Text('Ubah nama perusahaan'),
         content: TextField(
           controller: ctrl,
           autofocus: true,
@@ -1480,7 +1476,7 @@ class _ManageCompaniesDialogState extends State<_ManageCompaniesDialog> {
       titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
       contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-      title: const Text('Kelola Perusahaan KPI'),
+      title: const Text('Kelola perusahaan KPI'),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -1518,7 +1514,7 @@ class _ManageCompaniesDialogState extends State<_ManageCompaniesDialog> {
                   child: Center(child: CircularProgressIndicator()),
                 )
               else if (_companies.isEmpty)
-                Text('Belum ada perusahaan.', style: textTheme.bodySmall)
+                Text('Belum ada perusahaan', style: textTheme.bodySmall)
               else
                 for (final c in _companies)
                   Padding(
@@ -1564,6 +1560,687 @@ class _ManageCompaniesDialogState extends State<_ManageCompaniesDialog> {
           child: const Text('Tutup'),
         ),
       ],
+    );
+  }
+}
+
+/// Dialog admin: kelola template KPI per divisi (terapkan / batalkan).
+Future<bool> showKpiTemplateDialog({
+  required BuildContext context,
+  required AuthUser user,
+}) async {
+  final changed = await showDialog<bool>(
+    context: context,
+    builder: (_) => _KpiTemplatesDialog(user: user),
+  );
+  return changed == true;
+}
+
+class _KpiTemplatesDialog extends StatefulWidget {
+  const _KpiTemplatesDialog({required this.user});
+  final AuthUser user;
+
+  @override
+  State<_KpiTemplatesDialog> createState() => _KpiTemplatesDialogState();
+}
+
+class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
+  List<KpiTemplate> _templates = const [];
+  List<MasterDivision> _divisions = const [];
+  bool _loading = true;
+  bool _busy = false;
+  bool _changed = false;
+  String? _error;
+  bool _didLoad = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didLoad) return;
+    _didLoad = true;
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      final results = await Future.wait<Object?>([
+        deps.kpi.fetchTemplates(widget.user),
+        deps.master.fetchDivisions(widget.user),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _templates = results[0] as List<KpiTemplate>;
+        _divisions = results[1] as List<MasterDivision>;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  Future<void> _openEditor([KpiTemplate? template]) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _TemplateEditorDialog(
+        user: widget.user,
+        divisions: _divisions,
+        existing: template,
+      ),
+    );
+    if (saved == true) {
+      _changed = true;
+      _load();
+    }
+  }
+
+  Future<void> _apply(KpiTemplate t) async {
+    final ok = await showKpiConfirm(
+      context: context,
+      title: 'Terapkan template?',
+      message:
+          'Template "${t.name}" akan ditambahkan ke semua karyawan aktif di divisi ${t.divisionLabel}. Indikator yang sudah ada dengan nama & tipe sama tidak diduplikasi.',
+      confirmLabel: 'Terapkan',
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      final res = await deps.kpi.applyTemplate(actor: widget.user, id: t.id);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _changed = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${res.applied} indikator ditambahkan, ${res.skipped} dilewati (sudah ada)',
+          ),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  Future<void> _unapply(KpiTemplate t) async {
+    final ok = await showKpiConfirm(
+      context: context,
+      title: 'Batalkan penerapan template?',
+      message:
+          'Semua indikator yang berasal dari template "${t.name}" beserta entri/inputnya akan dihapus dari karyawan. Tindakan ini tidak bisa dikembalikan.',
+      confirmLabel: 'Batalkan',
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      final removed = await deps.kpi.unapplyTemplate(
+        actor: widget.user,
+        id: t.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _changed = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$removed indikator dihapus')),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  Future<void> _delete(KpiTemplate t) async {
+    final ok = await showKpiConfirm(
+      context: context,
+      title: 'Hapus template?',
+      message:
+          'Template "${t.name}" akan dihapus. Indikator karyawan yang sudah diterapkan tetap ada (tidak ikut terhapus).',
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      await deps.kpi.deleteTemplate(actor: widget.user, id: t.id);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _changed = true;
+      });
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
+      insetPadding: const EdgeInsets.all(20),
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
+      contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      title: const Text('Template KPI'),
+      content: SizedBox(
+        width: 520,
+        child: _loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_error != null) ...[
+                    FormErrorBanner(message: _error!),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_templates.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Belum ada template KPI. Tambahkan template agar indikator bisa diterapkan ke semua karyawan satu divisi sekaligus',
+                        style: textTheme.bodySmall,
+                      ),
+                    )
+                  else
+                    for (final t in _templates)
+                      _templateCard(context, t),
+                ],
+              ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: _busy ? null : () => _openEditor(),
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: const Text('Tambah template'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _changed),
+          child: const Text('Tutup'),
+        ),
+      ],
+    );
+  }
+
+  Widget _templateCard(BuildContext context, KpiTemplate t) {
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: context.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.dashboard_customize_outlined,
+                size: 18,
+                color: context.inkSecondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t.name,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(t.divisionLabel, style: textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              if (!t.active)
+                Text(
+                  'Nonaktif',
+                  style: textTheme.bodySmall?.copyWith(color: context.warning),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final it in t.items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    kpiKindStyle(context, it.kind).icon,
+                    size: 16,
+                    color: context.inkSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      it.title,
+                      style: textTheme.bodySmall?.copyWith(color: context.ink),
+                    ),
+                  ),
+                  Text(
+                    kpiKindStyle(context, it.kind).label,
+                    style: textTheme.bodySmall?.copyWith(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          Text(
+            t.appliedCount > 0
+                ? '${t.appliedCount} indikator karyawan berasal dari template ini'
+                : 'Belum diterapkan ke karyawan',
+            style: textTheme.bodySmall,
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                onPressed: _busy ? null : () => _apply(t),
+                icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
+                label: Text('Terapkan ke ${t.divisionLabel}'),
+              ),
+              if (t.appliedCount > 0)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: _busy ? null : () => _unapply(t),
+                  icon: const Icon(Icons.undo_rounded, size: 18),
+                  label: const Text('Batalkan penerapan'),
+                ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                onPressed: _busy ? null : () => _openEditor(t),
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('Ubah'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                onPressed: _busy ? null : () => _delete(t),
+                icon: Icon(Icons.delete_outline, size: 18, color: context.danger),
+                label: const Text('Hapus'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Form tambah / ubah template KPI beserta daftar indikatornya.
+class _TemplateEditorDialog extends StatefulWidget {
+  const _TemplateEditorDialog({
+    required this.user,
+    required this.divisions,
+    this.existing,
+  });
+  final AuthUser user;
+  final List<MasterDivision> divisions;
+  final KpiTemplate? existing;
+
+  @override
+  State<_TemplateEditorDialog> createState() => _TemplateEditorDialogState();
+}
+
+class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
+  final _name = TextEditingController();
+  String _division = '';
+  bool _active = true;
+  final List<({TextEditingController title, TextEditingController dailyTarget, String kind})> _items = [];
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final ex = widget.existing;
+    if (ex != null) {
+      _name.text = ex.name;
+      _division = ex.division;
+      _active = ex.active;
+      for (final it in ex.items) {
+        _items.add((
+          title: TextEditingController(text: it.title),
+          dailyTarget: TextEditingController(
+            text: it.dailyTarget == null ? '' : formatNumber(it.dailyTarget!),
+          ),
+          kind: it.kind,
+        ));
+      }
+    } else {
+      final firstDivision = widget.divisions.isNotEmpty ? widget.divisions.first.code : '';
+      _division = firstDivision;
+      _items.add((
+        title: TextEditingController(),
+        dailyTarget: TextEditingController(),
+        kind: 'project',
+      ));
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    for (final it in _items) {
+      it.title.dispose();
+      it.dailyTarget.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Nama template wajib diisi.');
+      return;
+    }
+    if (_division.isEmpty) {
+      setState(() => _error = 'Divisi wajib dipilih.');
+      return;
+    }
+    if (_items.isEmpty) {
+      setState(() => _error = 'Minimal satu indikator.');
+      return;
+    }
+    final drafts = <KpiTemplateItemDraft>[];
+    for (final it in _items) {
+      final title = it.title.text.trim();
+      if (title.isEmpty) {
+        setState(() => _error = 'Nama indikator tidak boleh kosong.');
+        return;
+      }
+      final dailyTarget = it.kind == 'daily_task'
+          ? double.tryParse(it.dailyTarget.text.replaceAll('.', '').trim())
+          : null;
+      drafts.add(KpiTemplateItemDraft(
+        title: title,
+        kind: it.kind,
+        dailyTarget: dailyTarget,
+      ));
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      await deps.kpi.saveTemplate(
+        actor: widget.user,
+        id: widget.existing?.id,
+        division: _division,
+        name: name,
+        active: _active,
+        items: drafts,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
+      insetPadding: const EdgeInsets.all(20),
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
+      contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      title: Text(widget.existing == null ? 'Tambah template KPI' : 'Ubah template KPI'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              enabled: !_saving,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Nama template', hintText: 'Mis. KPI Business Development'),
+            ),
+            const SizedBox(height: 12),
+            _SelectField<String>(
+              label: 'Divisi',
+              value: widget.divisions.any((d) => d.code == _division)
+                  ? _division
+                  : null,
+              items: [
+                for (final d in widget.divisions)
+                  DropdownMenuItem(value: d.code, child: Text(d.label)),
+              ],
+              onChanged: _saving ? null : (v) => setState(() => _division = v ?? ''),
+            ),
+            const SizedBox(height: 6),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _active,
+              onChanged: _saving ? null : (v) => setState(() => _active = v),
+              title: Text('Template aktif', style: textTheme.bodyMedium),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(child: Text('Indikator', style: textTheme.labelMedium)),
+                Text('${_items.length} item', style: textTheme.bodySmall),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (var i = 0; i < _items.length; i++) _itemEditor(context, i),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _saving
+                    ? null
+                    : () => setState(() {
+                          _items.add((
+                            title: TextEditingController(),
+                            dailyTarget: TextEditingController(),
+                            kind: 'project',
+                          ));
+                        }),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Tambah indikator'),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              FormErrorBanner(message: _error!),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: _saving
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Text('Simpan'),
+        ),
+      ],
+    );
+  }
+
+  Widget _itemEditor(BuildContext context, int index) {
+    final it = _items[index];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: context.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: it.title,
+                  enabled: !_saving,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(labelText: 'Nama indikator'),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Hapus indikator',
+                onPressed: _saving
+                    ? null
+                    : () => setState(() {
+                          final removed = _items.removeAt(index);
+                          removed.title.dispose();
+                          removed.dailyTarget.dispose();
+                        }),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _SelectField<String>(
+                    label: 'Tipe',
+                    value: it.kind,
+                    items: [
+                      for (final k in kpiKinds)
+                        DropdownMenuItem(value: k, child: Text(kpiKindStyle(context, k).label)),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (v) => setState(() {
+                              _items[index] = (
+                                title: it.title,
+                                dailyTarget: it.dailyTarget,
+                                kind: v ?? 'project',
+                              );
+                            }),
+                  ),
+                ),
+                if (it.kind == 'daily_task') ...[
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 96,
+                    child: TextField(
+                      controller: it.dailyTarget,
+                      enabled: !_saving,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(labelText: 'Target/hari'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectField<T> extends StatelessWidget {
+  const _SelectField({
+    required this.label,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+  });
+  final String label;
+  final T? value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: label,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          isExpanded: true,
+          value: value,
+          items: items,
+          onChanged: onChanged,
+        ),
+      ),
     );
   }
 }
