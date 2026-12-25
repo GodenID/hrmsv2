@@ -459,6 +459,90 @@ Router kpiRouter(Db db, Config cfg) {
     }
   });
 
+  Map<String, dynamic> holidayJson(Map<String, dynamic> r) => {
+    'date': (r['date'] as DateTime).toIso8601String().substring(0, 10),
+    'name': (r['name'] ?? '').toString(),
+  };
+
+  r.get('/kpi/holidays', (Request req) async {
+    try {
+      await me(req);
+      final year =
+          int.tryParse((req.url.queryParameters['year'] ?? '').trim());
+      final rs = year == null
+          ? await db.pool.execute(Sql.named(
+              'SELECT date, name FROM holidays ORDER BY date ASC'))
+          : await db.pool.execute(Sql.named('''
+              SELECT date, name FROM holidays
+              WHERE EXTRACT(YEAR FROM date) = @y::int
+              ORDER BY date ASC
+            '''), parameters: {'y': year});
+      return json({
+        'holidays': [
+          for (final row in rs)
+            holidayJson(
+                row.toColumnMap().map((k, v) => MapEntry(k.toString(), v))),
+        ],
+      });
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.post('/kpi/holidays', (Request req) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) {
+        return json({'error': 'Akses ditolak.'}, status: 403);
+      }
+      final body = await readJson(req);
+      final dateStr = (body['date'] as String? ?? '').trim();
+      final name = (body['name'] as String? ?? '').trim();
+      final d = DateTime.tryParse(dateStr);
+      if (d == null) return json({'error': 'Tanggal tidak valid.'}, status: 400);
+      if (name.isEmpty) {
+        return json({'error': 'Nama hari libur wajib diisi.'}, status: 400);
+      }
+      if (name.length > 120) {
+        return json({'error': 'Nama hari libur maksimal 120 karakter.'},
+            status: 400);
+      }
+      final iso =
+          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final rs = await db.pool.execute(Sql.named('''
+        INSERT INTO holidays(date, name) VALUES(@d::date, @n)
+        ON CONFLICT (date) DO UPDATE SET name = EXCLUDED.name
+        RETURNING date, name
+      '''), parameters: {'d': iso, 'n': name});
+      return json(holidayJson(
+          rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v))));
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
+  r.delete('/kpi/holidays/<date>', (Request req, String date) async {
+    try {
+      final u = await me(req);
+      if (!_isSuperAdmin(u)) {
+        return json({'error': 'Akses ditolak.'}, status: 403);
+      }
+      final d = DateTime.tryParse(date);
+      if (d == null) return json({'error': 'Tanggal tidak valid.'}, status: 400);
+      final iso =
+          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final rs = await db.pool.execute(Sql.named(
+          'DELETE FROM holidays WHERE date = @d::date RETURNING date'),
+          parameters: {'d': iso});
+      if (rs.isEmpty) {
+        return json({'error': 'Hari libur tidak ditemukan.'}, status: 404);
+      }
+      return json({'ok': true});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
   r.get('/kpi/daily-status', (Request req) async {
     try {
       final u = await me(req);

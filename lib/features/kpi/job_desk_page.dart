@@ -62,9 +62,17 @@ class _JobDeskPageState extends State<JobDeskPage> {
   List<EmployeeAccount> _employees = const [];
   EmployeeAccount? _selectedEmployee;
   KpiDailyCompliance? _dailyStatus;
+  List<KpiHoliday> _holidays = const [];
 
   bool get _isSuperAdmin =>
       SessionScope.userOf(context).role == UserRole.superadmin;
+
+  bool get _canViewTeam {
+    final role = SessionScope.userOf(context).role;
+    return role == UserRole.superadmin ||
+        role == UserRole.bod ||
+        role == UserRole.manager;
+  }
 
   @override
   void initState() {
@@ -94,7 +102,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     try {
       final deps = AppScope.of(context);
       final user = SessionScope.userOf(context);
-      if (_isSuperAdmin && _employees.isEmpty) {
+      if (_canViewTeam && _employees.isEmpty) {
         final list = await deps.employees.fetchEmployees(user);
         _employees = list.where((e) => e.active).toList()
           ..sort(
@@ -109,16 +117,20 @@ class _JobDeskPageState extends State<JobDeskPage> {
             _employees.where((e) => e.username == user.username).firstOrNull ??
                 (_employees.isNotEmpty ? _employees.first : null);
       }
-      final dataFuture = (_isSuperAdmin && _selectedEmployee != null)
+      final dataFuture = (_canViewTeam && _selectedEmployee != null)
           ? deps.kpi.fetchForUser(
               user,
               username: _selectedEmployee!.username,
               month: _month,
             )
           : deps.kpi.fetchMine(user, month: _month);
+      final year = int.parse(_month.split('-')[0]);
       final results = await Future.wait<Object?>([
         dataFuture,
-        if (_isSuperAdmin)
+        deps.kpi.fetchHolidays(user, year: year).catchError(
+              (_) => const <KpiHoliday>[],
+            ),
+        if (_canViewTeam)
           deps.kpi.fetchDailyStatus(
             user,
             date: kpiDateParam(DateTime.now()),
@@ -127,8 +139,9 @@ class _JobDeskPageState extends State<JobDeskPage> {
       if (!mounted) return;
       setState(() {
         _data = results[0] as KpiMonthData;
+        _holidays = results[1] as List<KpiHoliday>;
         _dailyStatus =
-            results.length > 1 ? results[1] as KpiDailyCompliance : null;
+            results.length > 2 ? results[2] as KpiDailyCompliance : null;
         _loading = false;
         _refreshing = false;
         _error = null;
@@ -232,6 +245,12 @@ class _JobDeskPageState extends State<JobDeskPage> {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const KpiOverviewPage()),
     );
+  }
+
+  Future<void> _openHolidays() async {
+    final user = SessionScope.userOf(context);
+    final changed = await showKpiHolidayDialog(context: context, user: user);
+    if (changed) _load(keepData: true);
   }
 
   Future<void> _setMonthlyTarget(KpiAssignment a) async {
@@ -417,17 +436,26 @@ class _JobDeskPageState extends State<JobDeskPage> {
         groups.length > 1 || groups.any((g) => g.id != '__umum__');
     final today = WorkCalendar.dateOnly(DateTime.now());
     final isCurrentMonth = _month == kpiMonthParam(today);
+    final currentUser = SessionScope.userOf(context);
+    final viewingSelf = _selectedEmployee == null ||
+        _selectedEmployee!.username == currentUser.username;
+    final canEditSelected = isAdmin || viewingSelf;
     // Karyawan (non-admin): hanya bisa mengisi tugas harian pada hari itu
     // di bulan berjalan; hari/bulan yang terlewat terkunci.
     final canFillDate = isAdmin
         ? !_selectedDate.isAfter(today)
         : (isCurrentMonth && WorkCalendar.isSameDay(_selectedDate, today));
     final canEditMonth = isAdmin || isCurrentMonth;
-    final lockMessage = isAdmin
-        ? 'Belum bisa mengisi KPI untuk tanggal mendatang'
-        : (isCurrentMonth
-            ? 'Tugas harian hanya bisa diisi pada hari itu, tidak bisa ditambah setelah lewat'
-            : 'Bulan yang sudah lewat tidak bisa diisi lagi');
+    final lockMessage = !canEditSelected
+        ? 'Hanya karyawan sendiri atau admin yang bisa mengisi'
+        : (isAdmin
+            ? 'Belum bisa mengisi KPI untuk tanggal mendatang'
+            : (isCurrentMonth
+                ? 'Tugas harian hanya bisa diisi pada hari itu, tidak bisa ditambah setelah lewat'
+                : 'Bulan yang sudah lewat tidak bisa diisi lagi'));
+    final holidayNames = <DateTime, String>{
+      for (final h in _holidays) WorkCalendar.dateOnly(h.date): h.name,
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -441,7 +469,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             ),
             items: items,
             date: _selectedDate,
-            canEdit: canFillDate,
+            canEdit: canFillDate && canEditSelected,
             lockMessage: lockMessage,
             isToday: WorkCalendar.isSameDay(_selectedDate, today),
             onPickDate: isAdmin ? _pickDailyDate : null,
@@ -457,12 +485,13 @@ class _JobDeskPageState extends State<JobDeskPage> {
             ),
             dailyEntries: _dailyEntryDates(data),
             startDate: _dailyStartDate(data),
+            holidays: holidayNames,
             selectedDate: _selectedDate,
             today: today,
             onSelectDate: (d) => setState(() => _selectedDate = d),
           ),
         ],
-        if (isAdmin &&
+        if (_canViewTeam &&
             _dailyStatus != null &&
             _dailyStatus!.items.isNotEmpty) ...[
           const SizedBox(height: 16),
@@ -568,7 +597,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                 ),
               ),
             ),
-          if (isAdmin) ...[
+          if (_canViewTeam) ...[
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.only(right: 8),
@@ -611,16 +640,28 @@ class _JobDeskPageState extends State<JobDeskPage> {
                   icon: const Icon(Icons.groups_2_outlined, size: 18),
                   label: const Text('Rekap karyawan'),
                 ),
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: const Size(0, 32),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                if (isAdmin)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _openTemplates,
+                    icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+                    label: const Text('Template KPI'),
                   ),
-                  onPressed: _openTemplates,
-                  icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
-                  label: const Text('Template KPI'),
-                ),
+                if (isAdmin)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _openHolidays,
+                    icon: const Icon(Icons.event_busy_outlined, size: 18),
+                    label: const Text('Hari libur'),
+                  ),
               ],
             ),
           ],
@@ -1290,6 +1331,7 @@ class _KpiCalendarCard extends StatelessWidget {
     required this.month,
     required this.dailyEntries,
     required this.startDate,
+    required this.holidays,
     required this.selectedDate,
     required this.today,
     required this.onSelectDate,
@@ -1298,6 +1340,7 @@ class _KpiCalendarCard extends StatelessWidget {
   final DateTime month; // tanggal 1
   final Map<DateTime, int> dailyEntries;
   final DateTime? startDate;
+  final Map<DateTime, String> holidays;
   final DateTime selectedDate;
   final DateTime today;
   final ValueChanged<DateTime> onSelectDate;
@@ -1389,6 +1432,8 @@ class _KpiCalendarCard extends StatelessWidget {
     final date = DateTime(month.year, month.month, dayOffset + 1);
     final isFuture = date.isAfter(today);
     final isWeekend = WorkCalendar.isWeekend(date);
+    final holidayName = holidays[date];
+    final isHoliday = holidayName != null;
     final beforeStart =
         startDate != null && date.isBefore(startDate!);
     final filled = dailyEntries[date] != null;
@@ -1402,10 +1447,12 @@ class _KpiCalendarCard extends StatelessWidget {
       bg = context.successSubtle;
       fg = context.success;
       statusLabel = 'terisi';
-    } else if (isFuture || isWeekend || beforeStart) {
+    } else if (isFuture || isWeekend || isHoliday || beforeStart) {
       bg = context.surfaceMuted;
       fg = context.inkTertiary;
-      statusLabel = isFuture ? 'mendatang' : 'libur';
+      statusLabel = isHoliday
+          ? 'libur: $holidayName'
+          : (isFuture ? 'mendatang' : 'libur');
     } else if (isToday) {
       bg = context.warningSubtle;
       fg = context.warning;

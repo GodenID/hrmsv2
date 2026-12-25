@@ -25,6 +25,9 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
   String? _error;
   List<KpiEmployeeOverview> _items = const [];
   late String _month; // YYYY-MM
+  String _division = '';
+  String _sort = 'name'; // name|scoreAsc|scoreDesc
+  Map<String, double?> _prevScores = const {};
   final _search = TextEditingController();
   bool _didLoad = false;
 
@@ -60,10 +63,23 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
     try {
       final deps = AppScope.of(context);
       final user = SessionScope.userOf(context);
-      final items = await deps.kpi.fetchOverview(user, month: _month);
+      final prev = _previousMonth(_month);
+      final results = await Future.wait<Object?>([
+        deps.kpi.fetchOverview(user, month: _month),
+        deps.kpi.fetchOverview(user, month: prev).catchError(
+              (_) => const <KpiEmployeeOverview>[],
+            ),
+      ]);
+      final items = results[0] as List<KpiEmployeeOverview>;
+      final prevItems = results[1] as List<KpiEmployeeOverview>;
+      final prevScores = <String, double?>{};
+      for (final e in prevItems) {
+        prevScores[e.username] = kpiScoreOf(e.assignments);
+      }
       if (!mounted) return;
       setState(() {
         _items = items;
+        _prevScores = prevScores;
         _loading = false;
         _refreshing = false;
         _error = null;
@@ -107,6 +123,23 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
         builder: (_) => JobDeskPage(initialUsername: e.username),
       ),
     );
+  }
+
+  static String _previousMonth(String ym) {
+    final p = ym.split('-');
+    var y = int.parse(p[0]);
+    var m = int.parse(p[1]) - 1;
+    if (m < 1) {
+      m = 12;
+      y--;
+    }
+    return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
+  }
+
+  String _previousMonthLabel() {
+    final prev = _previousMonth(_month);
+    final p = prev.split('-');
+    return '${DateFormatId.monthName(int.parse(p[1]))} ${p[0]}';
   }
 
   String _monthLabel() {
@@ -162,13 +195,16 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
 
   Widget _buildContent(BuildContext context) {
     final today = WorkCalendar.dateOnly(DateTime.now());
-    final q = _search.text.trim().toLowerCase();
-    final filtered = _items.where((e) {
-      if (q.isEmpty) return true;
-      final hay = '${e.fullName} ${e.username} ${e.divisionLabel} ${e.position}'
-          .toLowerCase();
-      return hay.contains(q);
-    }).toList();
+    final divisions = {
+      for (final e in _items)
+        if (e.divisionLabel.isNotEmpty) e.divisionLabel,
+    }.toList()..sort();
+    final filtered = filterSortKpiOverview(
+      _items,
+      query: _search.text,
+      division: _division,
+      sort: _sort,
+    );
 
     var withDaily = 0;
     var filledToday = 0;
@@ -191,6 +227,7 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
       }
     }
     final avgScore = scoreCount > 0 ? scoreSum / scoreCount : null;
+    final prevLabel = _previousMonthLabel();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -229,6 +266,63 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
             prefixIcon: Icon(Icons.search, size: 20),
           ),
         ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final divisionField = DropdownButtonFormField<String>(
+              key: ValueKey('division-$_division'),
+              initialValue: _division,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Divisi',
+                prefixIcon: Icon(Icons.apartment_outlined, size: 18),
+              ),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('Semua divisi')),
+                for (final d in divisions)
+                  DropdownMenuItem(value: d, child: Text(d)),
+              ],
+              onChanged: (v) => setState(() => _division = v ?? ''),
+            );
+            final sortField = DropdownButtonFormField<String>(
+              key: ValueKey('sort-$_sort'),
+              initialValue: _sort,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Urutkan',
+                prefixIcon: Icon(Icons.sort_rounded, size: 18),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'name', child: Text('Nama (A–Z)')),
+                DropdownMenuItem(
+                  value: 'scoreAsc',
+                  child: Text('Skor KPI terendah'),
+                ),
+                DropdownMenuItem(
+                  value: 'scoreDesc',
+                  child: Text('Skor KPI tertinggi'),
+                ),
+              ],
+              onChanged: (v) => setState(() => _sort = v ?? 'name'),
+            );
+            if (constraints.maxWidth >= 560) {
+              return Row(
+                children: [
+                  Expanded(child: divisionField),
+                  const SizedBox(width: 12),
+                  Expanded(child: sortField),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                divisionField,
+                const SizedBox(height: 12),
+                sortField,
+              ],
+            );
+          },
+        ),
         const SizedBox(height: 14),
         if (filtered.isEmpty)
           Padding(
@@ -249,6 +343,8 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
               child: _OverviewEmployeeCard(
                 employee: e,
                 today: today,
+                prevScore: _prevScores[e.username],
+                prevMonthLabel: prevLabel,
                 onTap: () => _openEmployee(e),
               ),
             ),
@@ -359,10 +455,14 @@ class _OverviewEmployeeCard extends StatelessWidget {
   const _OverviewEmployeeCard({
     required this.employee,
     required this.today,
+    required this.prevScore,
+    required this.prevMonthLabel,
     required this.onTap,
   });
   final KpiEmployeeOverview employee;
   final DateTime today;
+  final double? prevScore;
+  final String prevMonthLabel;
   final VoidCallback onTap;
 
   @override
@@ -511,6 +611,14 @@ class _OverviewEmployeeCard extends StatelessWidget {
                               fontFeatures: const [FontFeature.tabularFigures()],
                             ),
                           ),
+                          if (score != null && prevScore != null) ...[
+                            const SizedBox(height: 2),
+                            _ScoreDelta(
+                              current: score,
+                              previous: prevScore!,
+                              prevMonthLabel: prevMonthLabel,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -593,6 +701,53 @@ class _OverviewEmployeeCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Selisih skor KPI dibanding bulan sebelumnya.
+class _ScoreDelta extends StatelessWidget {
+  const _ScoreDelta({
+    required this.current,
+    required this.previous,
+    required this.prevMonthLabel,
+  });
+  final double current;
+  final double previous;
+  final String prevMonthLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final diff = current - previous;
+    final same = diff.abs() < 0.05;
+    final text = same
+        ? 'Sama dengan $prevMonthLabel'
+        : '${diff > 0 ? '+' : '−'}${formatPercent(diff.abs())} vs $prevMonthLabel';
+    final color = same
+        ? context.inkSecondary
+        : (diff > 0 ? context.success : context.danger);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          same
+              ? Icons.remove_rounded
+              : (diff > 0 ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded),
+          size: 13,
+          color: color,
+        ),
+        const SizedBox(width: 2),
+        Flexible(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: color,
+                  fontSize: 12,
+                ),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
     );
   }
 }

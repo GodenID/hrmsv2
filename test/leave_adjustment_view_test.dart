@@ -38,6 +38,9 @@ class _FakeLeave implements LeaveRepository {
   Future<List<LeaveRequest>> fetchRequests(AuthUser user, {String? username}) async => const [];
 
   @override
+  Future<List<LeaveQuotaBatch>> fetchQuotaBatches(AuthUser actor) async => const [];
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 

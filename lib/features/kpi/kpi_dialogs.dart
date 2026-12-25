@@ -2252,3 +2252,258 @@ class _SelectField<T> extends StatelessWidget {
     );
   }
 }
+
+/// Dialog admin: kelola hari libur nasional (tidak dihitung terlewat).
+Future<bool> showKpiHolidayDialog({
+  required BuildContext context,
+  required AuthUser user,
+}) async {
+  final changed = await showDialog<bool>(
+    context: context,
+    builder: (_) => _KpiHolidayDialog(user: user),
+  );
+  return changed == true;
+}
+
+class _KpiHolidayDialog extends StatefulWidget {
+  const _KpiHolidayDialog({required this.user});
+  final AuthUser user;
+
+  @override
+  State<_KpiHolidayDialog> createState() => _KpiHolidayDialogState();
+}
+
+class _KpiHolidayDialogState extends State<_KpiHolidayDialog> {
+  final _name = TextEditingController();
+  DateTime _date = DateTime.now();
+  List<KpiHoliday> _holidays = const [];
+  bool _loading = true;
+  bool _busy = false;
+  bool _changed = false;
+  String? _error;
+  bool _didLoad = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didLoad) return;
+    _didLoad = true;
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await AppScope.of(context).kpi.fetchHolidays(widget.user);
+      if (!mounted) return;
+      setState(() {
+        _holidays = list.toList()..sort((a, b) => a.date.compareTo(b.date));
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked != null && mounted) setState(() => _date = picked);
+  }
+
+  Future<void> _add() async {
+    if (_busy) return;
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Nama hari libur wajib diisi.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      await deps.kpi.addHoliday(
+        actor: widget.user,
+        date: _date,
+        name: name,
+      );
+      if (!mounted) return;
+      _name.clear();
+      setState(() => _changed = true);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _cleanError(e);
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _delete(KpiHoliday h) async {
+    final ok = await showKpiConfirm(
+      context: context,
+      title: 'Hapus hari libur?',
+      message:
+          '${DateFormatId.dayMonthYear(h.date)} (${h.name}) tidak lagi dianggap libur.',
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final deps = AppScope.of(context);
+      await deps.kpi.deleteHoliday(actor: widget.user, date: h.date);
+      if (!mounted) return;
+      setState(() => _changed = true);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _cleanError(e);
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
+      insetPadding: const EdgeInsets.all(20),
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
+      contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      title: const Text('Hari libur nasional'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Tanggal di daftar ini tidak dihitung "terlewat" di kalender KPI',
+              style: textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Material(
+              color: context.surface,
+              borderRadius: BorderRadius.circular(6),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: _busy ? null : _pickDate,
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Tanggal',
+                    suffixIcon: Icon(Icons.calendar_today_outlined, size: 18),
+                  ),
+                  child: Text(
+                    DateFormatId.longDate(_date),
+                    style: textTheme.bodyMedium,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _name,
+              enabled: !_busy,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Nama hari libur',
+                hintText: 'mis. Hari Raya Natal',
+              ),
+              onSubmitted: (_) => _add(),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _busy ? null : _add,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Tambah hari libur'),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              FormErrorBanner(message: _error!),
+            ],
+            const SizedBox(height: 16),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_holidays.isEmpty)
+              Text(
+                'Belum ada hari libur',
+                style: textTheme.bodySmall,
+              )
+            else
+              for (final h in _holidays)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              DateFormatId.dayMonthYear(h.date),
+                              style: textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(h.name, style: textTheme.bodySmall),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Hapus hari libur',
+                        onPressed: _busy ? null : () => _delete(h),
+                        icon: Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                          color: context.danger,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, _changed),
+          child: const Text('Tutup'),
+        ),
+      ],
+    );
+  }
+}
+

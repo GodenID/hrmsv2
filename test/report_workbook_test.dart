@@ -6,6 +6,7 @@ import 'package:hrms_app/data/employee_repository.dart';
 import 'package:hrms_app/data/event_repository.dart';
 import 'package:hrms_app/data/kpi_repository.dart';
 import 'package:hrms_app/data/leave_repository.dart';
+import 'package:hrms_app/data/loan_repository.dart';
 import 'package:hrms_app/features/reports/report_workbook.dart';
 
 /// Builder laporan: baris per sheet + berkas .xlsx valid.
@@ -779,6 +780,72 @@ void main() {
         end: DateTime(2027, 1, 31),
       );
       expect(sheet.rows, isEmpty);
+    });
+  });
+
+  group('sheet Peminjaman', () {
+    LoanItem loan() => LoanItem(
+          id: 'l1',
+          username: 'rani',
+          fullName: 'Rani Kusuma',
+          amount: 1000000,
+          reason: 'Kebutuhan keluarga',
+          installmentCount: 2,
+          installmentAmount: 500000,
+          deductionDay: 28,
+          status: 'approved',
+          approvedBy: 'goden',
+          approvedByName: 'Goden Admin',
+          approvedAt: DateTime(2026, 11, 1, 9),
+          note: '',
+          createdAt: DateTime(2026, 11, 1, 8),
+          installments: [
+            LoanInstallment(
+              no: 1,
+              dueDate: DateTime(2026, 11, 28),
+              amount: 500000,
+              paidAt: DateTime(2026, 11, 28, 10),
+              paidBy: 'goden',
+            ),
+            LoanInstallment(
+              no: 2,
+              dueDate: DateTime(2026, 12, 28),
+              amount: 500000,
+            ),
+          ],
+        );
+
+    test('rekap pinjaman: sisa pinjaman dan cicilan lunas', () {
+      final sheet = loanSheet([loan()]);
+      expect(sheet.title, 'Peminjaman');
+      expect(sheet.header, contains('Sisa pinjaman'));
+      final row = sheet.rows.single;
+      expect(row[0], 'Rani Kusuma');
+      expect(row[2], 'Rp 1.000.000');
+      expect(row[7], 'Disetujui');
+      expect(row[10], '1/2');
+      expect(row[11], 'Rp 500.000');
+    });
+
+    test('detail cicilan terfilter periode dan status potong', () {
+      final nov = loanInstallmentSheet(
+        [loan()],
+        start: DateTime(2026, 11, 1),
+        end: DateTime(2026, 11, 30),
+      );
+      expect(nov.rows, hasLength(1));
+      expect(nov.rows.single[0], '28 Nov 2026');
+      expect(nov.rows.single[3], 1);
+      expect(nov.rows.single[6], 'Sudah dipotong');
+      expect(nov.rows.single[7], 'goden');
+
+      final dec = loanInstallmentSheet(
+        [loan()],
+        start: DateTime(2026, 12, 1),
+        end: DateTime(2026, 12, 31),
+      );
+      expect(dec.rows.single[6], 'Belum dipotong');
+      expect(dec.rows.single[7], '—');
     });
   });
 

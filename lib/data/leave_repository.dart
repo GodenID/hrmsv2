@@ -87,7 +87,9 @@ abstract class LeaveRepository {
   /// Mengurangi kuota cuti tahunan banyak karyawan sekaligus (mis. cuti
   /// bersama 2 hari: kuota 12 → 10). Hanya Super Admin. [days] negatif
   /// (mis. -2), [note] wajib dan tampil untuk karyawan.
-  Future<List<CollectiveLeaveResult>> applyQuotaBulk(
+  /// Mengembalikan hasil per karyawan + [batchId] untuk pembatalan massal.
+  Future<({List<CollectiveLeaveResult> results, String? batchId})>
+      applyQuotaBulk(
     AuthUser actor, {
     required List<String> usernames,
     required int days,
@@ -95,8 +97,47 @@ abstract class LeaveRepository {
     int? year,
   });
 
+  /// Riwayat potong kuota massal (per batch) untuk dibatalkan sekaligus.
+  Future<List<LeaveQuotaBatch>> fetchQuotaBatches(AuthUser actor);
+
+  /// Membatalkan semua pengurangan kuota dalam satu batch.
+  /// Mengembalikan jumlah baris yang dihapus.
+  Future<int> cancelQuotaBatch(
+    AuthUser actor, {
+    required String batchId,
+  });
+
   /// Membatalkan satu penyesuaian (koreksi salah input).
   Future<void> deleteQuotaAdjustment(AuthUser actor, {required String id});
+}
+
+/// Satu batch potong kuota cuti massal.
+class LeaveQuotaBatch {
+  const LeaveQuotaBatch({
+    required this.batchId,
+    required this.year,
+    required this.days,
+    required this.note,
+    required this.createdBy,
+    required this.createdAt,
+    required this.count,
+    required this.names,
+  });
+
+  final String batchId;
+  final int year;
+
+  /// Negatif, mis. -2.
+  final int days;
+  final String note;
+  final String createdBy;
+  final DateTime createdAt;
+
+  /// Jumlah karyawan dalam batch.
+  final int count;
+
+  /// Nama karyawan dipisah koma.
+  final String names;
 }
 
 /// Hasil potong cuti bersama / potong kuota massal untuk satu karyawan.

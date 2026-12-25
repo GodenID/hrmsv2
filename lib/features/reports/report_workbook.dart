@@ -8,6 +8,7 @@ import '../../data/employee_repository.dart';
 import '../../data/event_repository.dart';
 import '../../data/kpi_repository.dart';
 import '../../data/leave_repository.dart';
+import '../../data/loan_repository.dart';
 import '../events/event_presentation.dart' show crewAttendanceDays;
 import '../kpi/kpi_format.dart';
 import '../kpi/kpi_kinds.dart';
@@ -20,6 +21,7 @@ enum ReportKind {
   events('Event'),
   requests('Pengajuan'),
   kpi('KPI'),
+  loans('Peminjaman'),
   employees('Karyawan');
 
   const ReportKind(this.label);
@@ -868,5 +870,125 @@ ReportSheetData kpiDetailSheet(
       'Waktu input',
     ],
     rows: rows,
+  );
+}
+
+bool _loanDateWithin(DateTime d, DateTime? start, DateTime? end) {
+  if (start == null && end == null) return true;
+  final day = WorkCalendar.dateOnly(d);
+  if (start != null && day.isBefore(WorkCalendar.dateOnly(start))) return false;
+  if (end != null && day.isAfter(WorkCalendar.dateOnly(end))) return false;
+  return true;
+}
+
+String _loanStatusLabel(String status) {
+  switch (status) {
+    case 'approved':
+      return 'Disetujui';
+    case 'rejected':
+      return 'Ditolak';
+    case 'cancelled':
+      return 'Dibatalkan';
+    default:
+      return 'Menunggu approval';
+  }
+}
+
+/// Rekap pinjaman karyawan (satu baris per pengajuan).
+ReportSheetData loanSheet(
+  List<LoanItem> loans, {
+  DateTime? start,
+  DateTime? end,
+}) {
+  final filtered = [
+    for (final l in loans)
+      if (_loanDateWithin(l.createdAt, start, end)) l,
+  ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  final rows = <List<Object?>>[];
+  for (final l in filtered) {
+    final paidCount = l.installments.where((i) => i.isPaid).length;
+    final remaining = l.installments
+        .where((i) => !i.isPaid)
+        .fold<int>(0, (s, i) => s + i.amount);
+    rows.add([
+      l.fullName.isEmpty ? l.username : l.fullName,
+      l.username,
+      Rupiah.format(l.amount),
+      l.reason,
+      l.installmentCount,
+      Rupiah.format(l.installmentAmount),
+      l.deductionDay,
+      _loanStatusLabel(l.status),
+      l.approvedByName ?? l.approvedBy ?? '—',
+      l.approvedAt == null ? '—' : _dateTime(l.approvedAt!),
+      '$paidCount/${l.installments.length}',
+      Rupiah.format(remaining),
+    ]);
+  }
+
+  return ReportSheetData(
+    title: 'Peminjaman',
+    header: const [
+      'Nama',
+      'Username',
+      'Nominal',
+      'Alasan',
+      'Jumlah potong',
+      'Per potong',
+      'Tanggal potong',
+      'Status',
+      'Diproses oleh',
+      'Tanggal proses',
+      'Cicilan lunas',
+      'Sisa pinjaman',
+    ],
+    rows: rows,
+  );
+}
+
+/// Jadwal cicilan pinjaman (satu baris per cicilan per bulan).
+ReportSheetData loanInstallmentSheet(
+  List<LoanItem> loans, {
+  DateTime? start,
+  DateTime? end,
+}) {
+  final entries = <({DateTime due, List<Object?> row})>[];
+  for (final l in loans) {
+    if (!l.isApproved) continue;
+    for (final ins in l.installments) {
+      if (!_loanDateWithin(ins.dueDate, start, end)) continue;
+      entries.add((
+        due: ins.dueDate,
+        row: [
+          _date(ins.dueDate),
+          l.fullName.isEmpty ? l.username : l.fullName,
+          l.username,
+          ins.no,
+          l.installmentCount,
+          Rupiah.format(ins.amount),
+          ins.isPaid ? 'Sudah dipotong' : 'Belum dipotong',
+          (ins.paidBy == null || ins.paidBy!.isEmpty) ? '—' : ins.paidBy,
+          ins.paidAt == null ? '—' : _dateTime(ins.paidAt!),
+        ],
+      ));
+    }
+  }
+  entries.sort((a, b) => a.due.compareTo(b.due));
+
+  return ReportSheetData(
+    title: 'Cicilan Pinjaman',
+    header: const [
+      'Tanggal potong',
+      'Nama',
+      'Username',
+      'Cicilan ke',
+      'Total cicilan',
+      'Nominal',
+      'Status',
+      'Dipotong oleh',
+      'Waktu potong',
+    ],
+    rows: [for (final e in entries) e.row],
   );
 }

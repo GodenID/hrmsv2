@@ -31,6 +31,8 @@ class _Http implements Exception {
 }
 
 bool _isSuperAdmin(Map<String, dynamic> u) => u['role'] == 'superadmin';
+bool _canViewTeam(Map<String, dynamic> u) =>
+    u['role'] == 'superadmin' || u['role'] == 'bod' || u['role'] == 'manager';
 
 DateTime _nextDeductionDate(DateTime from, int deductionDay) {
   var year = from.year;
@@ -177,7 +179,7 @@ Router loanRouter(Db db, Config cfg) {
   r.get('/loans', (Request req) async {
     try {
       final u = await me(req);
-      if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
+      if (!_canViewTeam(u)) return json({'error': 'Akses ditolak.'}, status: 403);
       final out = await db.pool.runTx((tx) async {
         final rs = await tx.execute(Sql.named('''
           SELECT l.*, us.full_name, ab.full_name AS approved_by_name

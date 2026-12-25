@@ -189,4 +189,73 @@ void main() {
       );
     });
   });
+
+  group('filterSortKpiOverview', () {
+    KpiEmployeeOverview emp(
+      String username,
+      String name,
+      String division,
+      double? actual,
+    ) =>
+        KpiEmployeeOverview(
+          username: username,
+          fullName: name,
+          division: division,
+          divisionLabel: division,
+          position: 'Staf',
+          assignments: [
+            if (actual != null)
+              _a(
+                id: 'a-$username',
+                kind: 'monthly_target',
+                entries: [
+                  _e('t-$username', note: '__target__', target: 100),
+                  _e('e-$username', actual: actual),
+                ],
+              ),
+          ],
+        );
+
+    final items = [
+      emp('budi', 'Budi Santoso', 'Business Development', 50),
+      emp('ani', 'Ani Wijaya', 'Finance & Accounting', 90),
+      emp('citra', 'Citra Dewi', 'Business Development', null),
+    ];
+
+    test('filter divisi', () {
+      final out = filterSortKpiOverview(
+        items,
+        division: 'Business Development',
+      );
+      expect(out.map((e) => e.username).toList(), ['budi', 'citra']);
+    });
+
+    test('cari nama atau divisi', () {
+      expect(
+        filterSortKpiOverview(items, query: 'ani').map((e) => e.username).toList(),
+        ['ani'],
+      );
+      expect(
+        filterSortKpiOverview(items, query: 'finance')
+            .map((e) => e.username)
+            .toList(),
+        ['ani'],
+      );
+    });
+
+    test('urut skor terendah & tertinggi, tanpa skor di akhir', () {
+      expect(
+        filterSortKpiOverview(items, sort: 'scoreAsc')
+            .map((e) => e.username)
+            .toList(),
+        ['budi', 'ani', 'citra'],
+      );
+      expect(
+        filterSortKpiOverview(items, sort: 'scoreDesc')
+            .map((e) => e.username)
+            .toList(),
+        ['ani', 'budi', 'citra'],
+      );
+    });
+  });
 }

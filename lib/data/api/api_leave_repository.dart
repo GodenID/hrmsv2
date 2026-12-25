@@ -330,7 +330,8 @@ class ApiLeaveRepository implements LeaveRepository {
   }
 
   @override
-  Future<List<CollectiveLeaveResult>> applyQuotaBulk(
+  Future<({List<CollectiveLeaveResult> results, String? batchId})>
+      applyQuotaBulk(
     AuthUser actor, {
     required List<String> usernames,
     required int days,
@@ -352,19 +353,64 @@ class ApiLeaveRepository implements LeaveRepository {
     }
     _ping();
     final m = jsonDecode(res.body) as Map<String, dynamic>;
-    return List<CollectiveLeaveResult>.unmodifiable(
-      [
-        for (final e in (m['results'] as List? ?? []))
-          CollectiveLeaveResult(
-            employee: EmployeeRef(
-              username: ((_map(e)['employee'] as Map? ?? {})['username']?.toString() ?? ''),
-              fullName: ((_map(e)['employee'] as Map? ?? {})['fullName']?.toString() ?? ''),
+    return (
+      results: List<CollectiveLeaveResult>.unmodifiable(
+        [
+          for (final e in (m['results'] as List? ?? []))
+            CollectiveLeaveResult(
+              employee: EmployeeRef(
+                username: ((_map(e)['employee'] as Map? ?? {})['username']?.toString() ?? ''),
+                fullName: ((_map(e)['employee'] as Map? ?? {})['fullName']?.toString() ?? ''),
+              ),
+              days: ((_map(e)['days'] as num?)?.toInt() ?? 0),
+              skipped: (_map(e)['skipped'] as String?),
             ),
-            days: ((_map(e)['days'] as num?)?.toInt() ?? 0),
-            skipped: (_map(e)['skipped'] as String?),
+        ],
+      ),
+      batchId: m['batchId']?.toString(),
+    );
+  }
+
+  @override
+  Future<List<LeaveQuotaBatch>> fetchQuotaBatches(AuthUser actor) async {
+    final res = await _client.get(
+      Uri.parse('$_base/leave/quota/batches'),
+      headers: await _h(),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return List<LeaveQuotaBatch>.unmodifiable(
+      [
+        for (final e in (m['batches'] as List? ?? []))
+          LeaveQuotaBatch(
+            batchId: (_map(e)['batchId'] ?? '').toString(),
+            year: (_map(e)['year'] as num?)?.toInt() ?? DateTime.now().year,
+            days: (_map(e)['days'] as num?)?.toInt() ?? 0,
+            note: (_map(e)['note'] ?? '').toString(),
+            createdBy: (_map(e)['createdBy'] ?? '').toString(),
+            createdAt: _dt(_map(e)['createdAt']),
+            count: (_map(e)['count'] as num?)?.toInt() ?? 0,
+            names: (_map(e)['names'] ?? '').toString(),
           ),
       ],
     );
+  }
+
+  @override
+  Future<int> cancelQuotaBatch(
+    AuthUser actor, {
+    required String batchId,
+  }) async {
+    final res = await _client.post(
+      Uri.parse(
+        '$_base/leave/quota/batches/${Uri.encodeComponent(batchId)}/cancel',
+      ),
+      headers: await _h(),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    _ping();
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return (m['removed'] as num?)?.toInt() ?? 0;
   }
 
   @override

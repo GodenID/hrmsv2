@@ -13,6 +13,7 @@ import '../../data/employee_repository.dart';
 import '../../data/event_repository.dart';
 import '../../data/kpi_repository.dart';
 import '../../data/leave_repository.dart';
+import '../../data/loan_repository.dart';
 import '../kpi/kpi_metrics.dart';
 import 'report_export.dart';
 import 'report_workbook.dart';
@@ -43,6 +44,7 @@ class _ReportsPageState extends State<ReportsPage> {
   List<CorrectionReviewItem>? _corrections;
   List<OutOfAreaReviewItem>? _outOfAreas;
   List<KpiEmployeeOverview> _kpi = const [];
+  List<LoanItem> _loans = const [];
 
   bool _isLoading = true;
   String? _error;
@@ -57,6 +59,8 @@ class _ReportsPageState extends State<ReportsPage> {
       _kind == ReportKind.all || _kind == ReportKind.requests;
   bool get _needsKpi =>
       _kind == ReportKind.all || _kind == ReportKind.kpi;
+  bool get _needsLoans =>
+      _kind == ReportKind.all || _kind == ReportKind.loans;
   bool get _needsEmployees => true;
 
   /// Rekap butuh cuti & lembur walau antrean persetujuan tidak dibutuhkan.
@@ -175,6 +179,14 @@ class _ReportsPageState extends State<ReportsPage> {
         ]);
         kpi = mergeKpiOverview(parts);
       }
+      List<LoanItem> loans = const [];
+      if (_needsLoans) {
+        try {
+          loans = await deps.loans.fetchAll(user);
+        } catch (_) {
+          loans = const [];
+        }
+      }
       if (!mounted) return;
       setState(() {
         _attendance = attendance;
@@ -184,6 +196,7 @@ class _ReportsPageState extends State<ReportsPage> {
         _corrections = corrections;
         _outOfAreas = outOfAreas;
         _kpi = kpi;
+        _loans = loans;
       });
     } on AppException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -335,6 +348,12 @@ class _ReportsPageState extends State<ReportsPage> {
       sheets.add(kpiRecapSheet(_kpi, start: _filterStart, end: _filterEnd));
       sheets.add(kpiDetailSheet(_kpi, start: _filterStart, end: _filterEnd));
     }
+    if (_needsLoans) {
+      sheets.add(loanSheet(_loans, start: _filterStart, end: _filterEnd));
+      sheets.add(
+        loanInstallmentSheet(_loans, start: _filterStart, end: _filterEnd),
+      );
+    }
     return sheets;
   }
 
@@ -351,6 +370,7 @@ class _ReportsPageState extends State<ReportsPage> {
       ReportKind.events => 'event-$month',
       ReportKind.requests => 'pengajuan-$book',
       ReportKind.kpi => 'kpi-$book',
+      ReportKind.loans => 'peminjaman-$book',
       ReportKind.employees => 'karyawan',
     };
     return 'Prasasti-Connect-Laporan-$kind.xlsx';
@@ -534,7 +554,8 @@ class _ReportsPageState extends State<ReportsPage> {
             if (_kind == ReportKind.all ||
                 _kind == ReportKind.attendance ||
                 _kind == ReportKind.requests ||
-                _kind == ReportKind.kpi) ...[
+                _kind == ReportKind.kpi ||
+                _kind == ReportKind.loans) ...[
               const SizedBox(height: AppSpacing.md),
               Row(
                 children: [

@@ -64,6 +64,33 @@ class LoanItem {
   bool get isCancelled => status == 'cancelled';
 }
 
+/// Satu potongan cicilan pinjaman pada bulan tertentu.
+class LoanDeduction {
+  const LoanDeduction({required this.loan, required this.installment});
+  final LoanItem loan;
+  final LoanInstallment installment;
+}
+
+/// Semua cicilan dari pinjaman yang disetujui yang jatuh tempo pada bulan
+/// [month] (tahun & bulan sama), diurutkan berdasarkan tanggal.
+List<LoanDeduction> loanDeductionsForMonth(
+  List<LoanItem> loans,
+  DateTime month,
+) {
+  final out = <LoanDeduction>[];
+  for (final loan in loans) {
+    if (!loan.isApproved) continue;
+    for (final ins in loan.installments) {
+      if (ins.dueDate.year == month.year &&
+          ins.dueDate.month == month.month) {
+        out.add(LoanDeduction(loan: loan, installment: ins));
+      }
+    }
+  }
+  out.sort((a, b) => a.installment.dueDate.compareTo(b.installment.dueDate));
+  return out;
+}
+
 abstract class LoanRepository {
   Future<LoanSettings> fetchSettings(AuthUser user);
   Future<LoanSettings> updateSettings({required AuthUser actor, required bool enabled});

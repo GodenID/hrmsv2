@@ -144,6 +144,13 @@ class KpiTemplate {
   final List<KpiTemplateItem> items;
 }
 
+/// Hari libur nasional (master data KPI) — tidak dihitung "terlewat".
+class KpiHoliday {
+  const KpiHoliday({required this.date, required this.name});
+  final DateTime date;
+  final String name;
+}
+
 /// Perusahaan/entitas pemilik indikator KPI (master data KPI).
 class KpiCompany {
   const KpiCompany({
@@ -223,6 +230,9 @@ abstract class KpiRepository {
   Future<KpiCompany> createCompany({required AuthUser actor, required String name});
   Future<KpiCompany> updateCompany({required AuthUser actor, required String id, required String name, required bool active});
   Future<void> deleteCompany({required AuthUser actor, required String id});
+  Future<List<KpiHoliday>> fetchHolidays(AuthUser user, {int? year});
+  Future<KpiHoliday> addHoliday({required AuthUser actor, required DateTime date, required String name});
+  Future<void> deleteHoliday({required AuthUser actor, required DateTime date});
   Future<KpiDailyCompliance> fetchDailyStatus(AuthUser actor, {required String date});
   Future<KpiEntry> addEntry({
     required AuthUser actor,
@@ -453,6 +463,41 @@ class ApiKpiRepository implements KpiRepository {
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
     final m = jsonDecode(res.body) as Map<String, dynamic>;
     return (m['removed'] as num?)?.toInt() ?? 0;
+  }
+
+  KpiHoliday _holiday(Map<String, dynamic> m) => KpiHoliday(
+        date: DateTime.tryParse((m['date'] ?? '').toString()) ?? DateTime.now(),
+        name: (m['name'] ?? '').toString(),
+      );
+
+  @override
+  Future<List<KpiHoliday>> fetchHolidays(AuthUser user, {int? year}) async {
+    final q = year == null ? '' : '?year=$year';
+    final res = await _client.get(Uri.parse('$_base/kpi/holidays$q'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return [
+      for (final e in (m['holidays'] as List? ?? []))
+        _holiday(Map<String, dynamic>.from(e as Map)),
+    ];
+  }
+
+  @override
+  Future<KpiHoliday> addHoliday({required AuthUser actor, required DateTime date, required String name}) async {
+    final res = await _client.post(
+      Uri.parse('$_base/kpi/holidays'),
+      headers: await _h(),
+      body: jsonEncode({'date': '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}', 'name': name}),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    return _holiday(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> deleteHoliday({required AuthUser actor, required DateTime date}) async {
+    final iso = '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    final res = await _client.delete(Uri.parse('$_base/kpi/holidays/$iso'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
   }
 
   KpiCompany _company(Map<String, dynamic> m) => KpiCompany(

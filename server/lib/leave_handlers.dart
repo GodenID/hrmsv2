@@ -10,6 +10,7 @@ import 'dates.dart';
 import 'db.dart';
 import 'notify.dart';
 import 's3.dart';
+import 'tokens.dart';
 
 Response json(Object body, {int status = 200}) => Response(
       status,
@@ -737,6 +738,8 @@ Router leaveRouter(Db db, Config cfg) {
       ].where((v) => v.isNotEmpty).toSet().toList();
       if (names.isEmpty) throw const _Http(422, 'Pilih minimal satu karyawan.');
 
+      // Satu batch agar semua potongan bisa dibatalkan sekaligus.
+      final batchId = newJti();
       final results = <Map<String, dynamic>>[];
       for (final name in names) {
         final item = await db.pool.runTx((tx) async {
@@ -767,14 +770,15 @@ Router leaveRouter(Db db, Config cfg) {
             };
           }
           await tx.execute(Sql.named('''
-            INSERT INTO leave_quota_adjustments(user_id, year, days, note, created_by)
-            VALUES(@i::uuid, @y, @d, @n, @by)
+            INSERT INTO leave_quota_adjustments(user_id, year, days, note, created_by, batch_id)
+            VALUES(@i::uuid, @y, @d, @n, @by, @b::uuid)
           '''), parameters: {
             'i': id,
             'y': year,
             'd': days,
             'n': note,
             'by': (actor['username'] ?? '').toString(),
+            'b': batchId,
           });
           final remain = (next - bal.used).clamp(0, next);
           await notifyTx(tx, (target['username'] as Object).toString(),
@@ -789,7 +793,88 @@ Router leaveRouter(Db db, Config cfg) {
         });
         results.add(item);
       }
-      return json({'results': results});
+      return json({'results': results, 'batchId': batchId});
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
+  });
+
+  // Daftar batch potong kuota massal untuk dibatalkan sekaligus.
+  r.get('/leave/quota/batches', (Request req) async {
+    try {
+      await requireSuperadmin(req);
+      final rows = await db.pool.execute(Sql.named('''
+        SELECT a.batch_id, a.year, MIN(a.note) AS note, MIN(a.days) AS days,
+               MIN(a.created_by) AS created_by, MIN(a.created_at) AS created_at,
+               COUNT(*)::int AS count,
+               STRING_AGG(u.full_name, ', ' ORDER BY u.full_name) AS names
+        FROM leave_quota_adjustments a
+        JOIN users u ON u.id = a.user_id
+        WHERE a.batch_id IS NOT NULL
+        GROUP BY a.batch_id, a.year
+        ORDER BY MIN(a.created_at) DESC
+        LIMIT 30
+      '''));
+      return json({
+        'batches': [
+          for (final row in rows)
+            () {
+              final m = row.toColumnMap();
+              return {
+                'batchId': (m['batch_id'] as Object).toString(),
+                'year': (m['year'] as num).toInt(),
+                'note': (m['note'] ?? '').toString(),
+                'days': (m['days'] as num).toInt(),
+                'createdBy': (m['created_by'] ?? '').toString(),
+                'createdAt': isoUtc(m['created_at'] as DateTime),
+                'count': (m['count'] as num).toInt(),
+                'names': (m['names'] ?? '').toString(),
+              };
+            }(),
+        ],
+      });
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
+  });
+
+  // Batalkan semua pengurangan kuota dalam satu batch.
+  r.post('/leave/quota/batches/<batchId>/cancel',
+      (Request req, String batchId) async {
+    try {
+      await requireSuperadmin(req);
+      if (!RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(batchId)) {
+        throw const _Http(404, 'Potongan massal tidak ditemukan.');
+      }
+      final removed = await db.pool.runTx((tx) async {
+        final rows = await tx.execute(Sql.named('''
+          SELECT a.id, a.user_id, a.days, a.year, u.username
+          FROM leave_quota_adjustments a
+          JOIN users u ON u.id = a.user_id
+          WHERE a.batch_id = @b::uuid
+        '''), parameters: {'b': batchId});
+        if (rows.isEmpty) {
+          throw const _Http(404, 'Potongan massal tidak ditemukan.');
+        }
+        await tx.execute(Sql.named(
+          'DELETE FROM leave_quota_adjustments WHERE batch_id = @b::uuid'),
+          parameters: {'b': batchId});
+        for (final row in rows) {
+          final m = row.toColumnMap();
+          final uid = (m['user_id'] as Object).toString();
+          final year = (m['year'] as num).toInt();
+          final days = (m['days'] as num).toInt();
+          final username = (m['username'] ?? '').toString();
+          final bal = await annualBalance(tx, uid, year);
+          final remain = (bal.quota - bal.used).clamp(0, bal.quota);
+          await notifyTx(tx, username,
+              kind: 'leaveQuotaAdjusted',
+              title: 'Kuota cuti dikembalikan ${-days} hari',
+              body: 'Pemotongan kuota cuti dibatalkan oleh admin. Sisa $remain hari.');
+        }
+        return rows.length;
+      });
+      return json({'removed': removed});
     } on _Http catch (h) {
       return json({'message': h.message}, status: h.status);
     }

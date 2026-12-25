@@ -1,0 +1,5 @@
+﻿CREATE TABLE IF NOT EXISTS holidays (
+  date DATE PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -153,6 +153,37 @@ bool kpiFilledOn(KpiAssignment a, DateTime date) {
   return false;
 }
 
+/// Filter (cari & divisi) dan urutkan daftar rekap KPI.
+/// [sort]: `name` (A–Z), `scoreAsc`, `scoreDesc`.
+List<KpiEmployeeOverview> filterSortKpiOverview(
+  List<KpiEmployeeOverview> items, {
+  String query = '',
+  String division = '',
+  String sort = 'name',
+}) {
+  final q = query.trim().toLowerCase();
+  final filtered = [
+    for (final e in items)
+      if ((division.isEmpty || e.divisionLabel == division) &&
+          (q.isEmpty ||
+              '${e.fullName} ${e.username} ${e.divisionLabel} ${e.position}'
+                  .toLowerCase()
+                  .contains(q)))
+        e,
+  ];
+  if (sort == 'scoreAsc' || sort == 'scoreDesc') {
+    filtered.sort((a, b) {
+      final sa = kpiScoreOf(a.assignments);
+      final sb = kpiScoreOf(b.assignments);
+      if (sa == null && sb == null) return a.fullName.compareTo(b.fullName);
+      if (sa == null) return 1;
+      if (sb == null) return -1;
+      return sort == 'scoreAsc' ? sa.compareTo(sb) : sb.compareTo(sa);
+    });
+  }
+  return filtered;
+}
+
 /// Gabungkan hasil rekap beberapa bulan (mis. periode buku 26–25) per
 /// karyawan. Indikator digabung berdasarkan id, entri berdasarkan id.
 List<KpiEmployeeOverview> mergeKpiOverview(

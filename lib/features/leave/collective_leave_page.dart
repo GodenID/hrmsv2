@@ -45,6 +45,7 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
   bool _loading = true;
   String? _loadError;
   List<EmployeeAccount> _employees = [];
+  List<LeaveQuotaBatch> _batches = const [];
   final _selected = <String>{};
   bool _initialized = false;
 
@@ -83,9 +84,14 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
     });
     try {
       final user = SessionScope.userOf(context);
-      final all = await AppScope.of(
-        context,
-      ).employees.fetchEmployees(user);
+      final deps = AppScope.of(context);
+      final results = await Future.wait<Object?>([
+        deps.employees.fetchEmployees(user),
+        deps.leave.fetchQuotaBatches(user).catchError(
+              (_) => const <LeaveQuotaBatch>[],
+            ),
+      ]);
+      final all = results[0] as List<EmployeeAccount>;
       if (!mounted) return;
       setState(() {
         _employees = [
@@ -93,6 +99,7 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
             if (e.active) e,
         ];
         _selected.addAll([for (final e in _employees) e.username]);
+        _batches = results[1] as List<LeaveQuotaBatch>;
       });
     } on AppException catch (e) {
       if (mounted) setState(() => _loadError = e.message);
@@ -144,13 +151,16 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
     });
   }
 
-  Future<void> _finish(List<CollectiveLeaveResult> results) async {
+  Future<void> _showResult(
+    List<CollectiveLeaveResult> results, {
+    required String title,
+  }) async {
     final ok = results.where((r) => r.applied).toList();
     final skipped = results.where((r) => !r.applied).toList();
     final totalDays = ok.fold<int>(0, (sum, r) => sum + r.days);
     await showSuccessSheet(
       context,
-      title: _mode == 1 ? 'Kuota cuti dipotong' : 'Cuti bersama diterapkan',
+      title: title,
       message:
           '${ok.length} karyawan terpotong (total $totalDays hari).'
           '${skipped.isEmpty ? '' : ' ${skipped.length} dilewati.'}',
@@ -183,7 +193,6 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
         ),
       );
     }
-    if (mounted) Navigator.of(context).pop(ok.isNotEmpty);
   }
 
   Future<void> _submit() async {
@@ -238,7 +247,9 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
         reason: _reasonController.text,
       );
       if (!mounted) return;
-      await _finish(results);
+      final anyApplied = results.any((r) => r.applied);
+      await _showResult(results, title: 'Cuti bersama diterapkan');
+      if (mounted) Navigator.of(context).pop(anyApplied);
     } on AppException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
@@ -300,14 +311,54 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
       _error = null;
     });
     try {
-      final results = await AppScope.of(context).leave.applyQuotaBulk(
+      final res = await AppScope.of(context).leave.applyQuotaBulk(
         SessionScope.userOf(context),
         usernames: _selected.toList(),
         days: -days,
         note: note,
       );
       if (!mounted) return;
-      await _finish(results);
+      final okCount = res.results.where((r) => r.applied).length;
+      await _showResult(res.results, title: 'Kuota cuti dipotong');
+      if (!mounted) return;
+      var undone = false;
+      if (okCount > 0 && res.batchId != null) {
+        final undo = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Batalkan potongan ini?'),
+            content: Text(
+              '$okCount karyawan baru saja dikurangi $days hari. '
+              'Tekan Batalkan potong ini kalau salah input.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Selesai'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Batalkan potong ini'),
+              ),
+            ],
+          ),
+        );
+        if (undo == true && mounted) {
+          final removed = await AppScope.of(context).leave.cancelQuotaBatch(
+            SessionScope.userOf(context),
+            batchId: res.batchId!,
+          );
+          undone = true;
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Potongan dibatalkan untuk $removed karyawan.'),
+              ),
+            );
+          }
+        }
+      }
+      if (mounted) Navigator.of(context).pop(okCount > 0 && !undone);
     } on AppException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
@@ -361,8 +412,13 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
                   ],
                   if (_mode == 0)
                     _buildCollectivePanel(textTheme)
-                  else
+                  else ...[
                     _buildQuotaPanel(textTheme),
+                    if (_batches.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.lg),
+                      _buildBatches(textTheme),
+                    ],
+                  ],
                   const SizedBox(height: AppSpacing.lg),
                   Row(
                     children: [
@@ -567,6 +623,133 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
               fontWeight: FontWeight.w600,
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _loadBatches() async {
+    try {
+      final user = SessionScope.userOf(context);
+      final list = await AppScope.of(context).leave.fetchQuotaBatches(user);
+      if (!mounted) return;
+      setState(() => _batches = list);
+    } catch (_) {
+      // Abaikan: daftar riwayat bukan data utama.
+    }
+  }
+
+  Future<void> _cancelBatch(LeaveQuotaBatch b) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan potongan massal?'),
+        content: Text(
+          'Semua pengurangan ${-b.days} hari untuk ${b.count} karyawan '
+          '(${b.note}) akan dikembalikan. Tiap karyawan menerima notifikasi.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Batalkan'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final user = SessionScope.userOf(context);
+      final removed = await AppScope.of(context).leave.cancelQuotaBatch(
+        user,
+        batchId: b.batchId,
+      );
+      if (!mounted) return;
+      await _loadBatches();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Potongan dibatalkan untuk $removed karyawan.'),
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _buildBatches(TextTheme textTheme) {
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Riwayat potong kuota massal', style: textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            'Batalkan salah input dengan tombol Batalkan — semua karyawan di '
+            'batch itu dikembalikan sekaligus',
+            style: textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          for (final b in _batches)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: context.surfaceMuted,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${b.days} hari · ${b.count} karyawan',
+                          style: textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: context.ink,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: _saving ? null : () => _cancelBatch(b),
+                        child: const Text('Batalkan'),
+                      ),
+                    ],
+                  ),
+                  Text(b.note, style: textTheme.bodyMedium),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${DateFormatId.shortDateTime(b.createdAt)} · oleh ${b.createdBy}',
+                    style: textTheme.bodySmall?.copyWith(fontSize: 12),
+                  ),
+                  if (b.names.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      b.names,
+                      style: textTheme.bodySmall?.copyWith(fontSize: 12),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ],
+              ),
+            ),
         ],
       ),
     );
