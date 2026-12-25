@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/theme_colors.dart';
 import '../../core/utils/date_format_id.dart';
 import '../../core/widgets/form_widgets.dart';
+import '../../data/auth_repository.dart';
 import '../../data/employee_repository.dart';
 import '../../data/kpi_repository.dart';
 import 'kpi_kinds.dart';
@@ -98,13 +99,17 @@ Future<bool> showKpiConfirm({
 }
 
 /// Dialog admin: tambah indikator KPI untuk seorang karyawan.
+///
+/// [user] dikirim dari halaman pemanggil karena route dialog berada di root
+/// navigator (di luar [SessionScope] milik shell).
 Future<bool> showCreateAssignmentDialog({
   required BuildContext context,
   required EmployeeAccount target,
+  required AuthUser user,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
-    builder: (_) => _CreateAssignmentDialog(target: target),
+    builder: (_) => _CreateAssignmentDialog(target: target, user: user),
   );
   return ok == true;
 }
@@ -113,20 +118,27 @@ Future<bool> showCreateAssignmentDialog({
 Future<bool> showEditAssignmentDialog({
   required BuildContext context,
   required KpiAssignment assignment,
+  required AuthUser user,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (_) => _CreateAssignmentDialog(
       target: null,
       existing: assignment,
+      user: user,
     ),
   );
   return ok == true;
 }
 
 class _CreateAssignmentDialog extends StatefulWidget {
-  const _CreateAssignmentDialog({required this.target, this.existing});
+  const _CreateAssignmentDialog({
+    required this.target,
+    required this.user,
+    this.existing,
+  });
   final EmployeeAccount? target;
+  final AuthUser user;
   final KpiAssignment? existing;
 
   @override
@@ -193,7 +205,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
     });
     try {
       final deps = AppScope.of(context);
-      final user = SessionScope.userOf(context);
+      final user = widget.user;
       final ex = widget.existing;
       if (ex != null) {
         await deps.kpi.updateAssignment(
@@ -407,6 +419,7 @@ Future<bool> showKpiEntryDialog({
   required KpiAssignment assignment,
   required String month,
   required bool isAdmin,
+  required AuthUser user,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
@@ -414,6 +427,7 @@ Future<bool> showKpiEntryDialog({
       assignment: assignment,
       month: month,
       isAdmin: isAdmin,
+      user: user,
     ),
   );
   return ok == true;
@@ -424,10 +438,12 @@ class _EntryDialog extends StatefulWidget {
     required this.assignment,
     required this.month,
     required this.isAdmin,
+    required this.user,
   });
   final KpiAssignment assignment;
   final String month;
   final bool isAdmin;
+  final AuthUser user;
 
   @override
   State<_EntryDialog> createState() => _EntryDialogState();
@@ -543,7 +559,7 @@ class _EntryDialogState extends State<_EntryDialog> {
 
     try {
       final deps = AppScope.of(context);
-      final user = SessionScope.userOf(context);
+      final user = widget.user;
 
       if (kind == 'monthly_target') {
         final target = parseNumber(_target.text);

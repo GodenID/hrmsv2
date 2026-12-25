@@ -199,22 +199,33 @@ class _JobDeskPageState extends State<JobDeskPage> {
   Future<void> _createAssignment() async {
     final target = _selectedEmployee;
     if (target == null) return;
-    final created =
-        await showCreateAssignmentDialog(context: context, target: target);
+    final user = SessionScope.userOf(context);
+    final created = await showCreateAssignmentDialog(
+      context: context,
+      target: target,
+      user: user,
+    );
     if (created) _load(keepData: true);
   }
 
   Future<void> _editAssignment(KpiAssignment a) async {
-    final ok = await showEditAssignmentDialog(context: context, assignment: a);
+    final user = SessionScope.userOf(context);
+    final ok = await showEditAssignmentDialog(
+      context: context,
+      assignment: a,
+      user: user,
+    );
     if (ok) _load(keepData: true);
   }
 
   Future<void> _addEntry(KpiAssignment a) async {
+    final user = SessionScope.userOf(context);
     final saved = await showKpiEntryDialog(
       context: context,
       assignment: a,
       month: _month,
       isAdmin: _isSuperAdmin,
+      user: user,
     );
     if (saved) _load(keepData: true);
   }
