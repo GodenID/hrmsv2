@@ -61,6 +61,20 @@ class _AccountMenuButtonState extends State<AccountMenuButton> {
               AppInfo.companyName,
               style: textTheme.bodySmall,
             ),
+            const SizedBox(height: 12),
+            Text(
+              AppInfo.creator,
+              style: textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Divider(),
+            const SizedBox(height: 8),
+            Text(
+              AppInfo.copyright,
+              style: textTheme.bodySmall,
+            ),
           ],
         ),
         actions: [

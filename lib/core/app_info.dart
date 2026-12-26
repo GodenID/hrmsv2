@@ -4,6 +4,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 abstract final class AppInfo {
   static const String appName = 'Prasasti Connect';
   static const String companyName = 'Prasasti Group';
+  static const String creator = 'Created by Goden';
+  static const String copyright = 'Copyright 2026 - 2027. $companyName';
 
   /// Diisi dari paket terpasang saat aplikasi mulai. Kosong = belum terbaca.
   static String version = '';
@@ -15,9 +17,8 @@ abstract final class AppInfo {
 
   /// Nama aplikasi tidak ditulis di sini karena logo lengkap (yang sudah
   /// memuat tulisan "Prasasti Connect") selalu tampil di atas footer.
-  static String get footer => version.isEmpty
-      ? '© 2026 $companyName'
-      : '© 2026 $companyName  ·  v$versionLabel';
+  static String get footer =>
+      version.isEmpty ? copyright : '$copyright  ·  v$versionLabel';
 
   /// Dipanggil sekali saat startup supaya nomor versi sama dengan build
   /// yang benar-benar terpasang.
