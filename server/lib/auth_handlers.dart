@@ -335,26 +335,63 @@ Router authRouter(Db db, Config cfg) {
   });
 
   r.post('/auth/verify-password', (Request req) async {
-    final u = await authed(req);
-    if (u == null) {
-      return json({'message': 'Sesi berakhir. Silakan masuk kembali.'}, status: 401);
+    try {
+      // Batas laju per IP + kunci 15 menit setelah 5x salah (sama seperti login).
+      final limited = limitIp(req, 'verify-password',
+          max: 30, window: const Duration(minutes: 1));
+      if (limited != null) return limited;
+      final u = await authed(req);
+      if (u == null) {
+        return json({'message': 'Sesi berakhir. Silakan masuk kembali.'}, status: 401);
+      }
+      final b = await readJson(req);
+      final pw = ((b['password'] ?? '') as String);
+      if (pw.isEmpty) {
+        return json({'message': 'Password wajib diisi.'}, status: 400);
+      }
+      final uname = (u['username'] ?? '').toString().toLowerCase();
+      await db.pool.runTx((tx) async {
+        final att = await tx.execute(Sql.named(
+          'SELECT failures, locked_until FROM login_attempts WHERE username=@u',
+        ), parameters: {'u': uname});
+        if (att.isNotEmpty) {
+          final m = att.first.toColumnMap();
+          final locked = m['locked_until'] as DateTime?;
+          if (locked != null && DateTime.now().toUtc().isBefore(locked.toUtc())) {
+            throw _Http(429, lockoutMsg(locked));
+          }
+        }
+        final rs = await tx.execute(Sql.named(
+          'SELECT password_hash FROM users WHERE id=@i::uuid',
+        ), parameters: {'i': (u['id'] as Object).toString()});
+        if (rs.isEmpty) {
+          throw const _Http(401, 'Sesi berakhir. Silakan masuk kembali.');
+        }
+        final hash = rs.first.toColumnMap()['password_hash'] as String;
+        if (!BCrypt.checkpw(pw, hash)) {
+          await tx.execute(Sql.named('''
+            INSERT INTO login_attempts(username, failures, locked_until, updated_at)
+            VALUES(@u,1,NULL,now())
+            ON CONFLICT (username) DO UPDATE SET
+              failures = login_attempts.failures + 1,
+              locked_until = CASE WHEN login_attempts.failures + 1 >= @m
+                THEN now() + make_interval(mins => 15) ELSE NULL END,
+              updated_at = now()
+          '''), parameters: {'u': uname, 'm': _maxAttempts});
+          final cur = await tx.execute(Sql.named(
+            'SELECT locked_until FROM login_attempts WHERE username=@u',
+          ), parameters: {'u': uname});
+          final locked = cur.first.toColumnMap()['locked_until'] as DateTime?;
+          if (locked != null) throw _Http(429, lockoutMsg(locked));
+          throw const _Http(401, 'Password salah.');
+        }
+        await tx.execute(Sql.named('DELETE FROM login_attempts WHERE username=@u'),
+            parameters: {'u': uname});
+      });
+      return json({'ok': true});
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
     }
-    final b = await readJson(req);
-    final pw = ((b['password'] ?? '') as String);
-    if (pw.isEmpty) {
-      return json({'message': 'Password wajib diisi.'}, status: 400);
-    }
-    final rs = await db.pool.execute(Sql.named(
-      'SELECT password_hash FROM users WHERE id=@i::uuid',
-    ), parameters: {'i': (u['id'] as Object).toString()});
-    if (rs.isEmpty) {
-      return json({'message': 'Sesi berakhir. Silakan masuk kembali.'}, status: 401);
-    }
-    final hash = rs.first.toColumnMap()['password_hash'] as String;
-    if (!BCrypt.checkpw(pw, hash)) {
-      return json({'message': 'Password salah.'}, status: 401);
-    }
-    return json({'ok': true});
   });
 
   r.post('/admin/impersonate', (Request req) async {

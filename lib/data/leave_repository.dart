@@ -73,6 +73,13 @@ abstract class LeaveRepository {
     int? year,
   });
 
+  /// Rekap kuota cuti tahunan semua karyawan aktif sekaligus.
+  /// Hanya Super Admin. [year] null = tahun berjalan.
+  Future<List<LeaveQuotaSummary>> fetchQuotas(
+    AuthUser actor, {
+    int? year,
+  });
+
   /// Mengurangi kuota cuti tahunan satu karyawan (mis. sisa tahun lalu yang
   /// hangus). [days] WAJIB negatif — tidak ada penambahan. [note] wajib.
   /// Server menolak bila kuota menjadi di bawah cuti yang sudah terpakai.
@@ -337,6 +344,35 @@ class LeaveQuota {
   /// Pengurangan maksimal yang masih boleh dilakukan tanpa membuat kuota
   /// berada di bawah cuti yang sudah terpakai.
   int get reducible => remaining;
+}
+
+/// Kuota cuti tahunan ringkas per karyawan (daftar massal).
+class LeaveQuotaSummary {
+  const LeaveQuotaSummary({
+    required this.username,
+    required this.fullName,
+    required this.division,
+    required this.divisionLabel,
+    required this.baseQuota,
+    required this.adjustment,
+    required this.quota,
+    required this.used,
+    required this.pending,
+    required this.remaining,
+    required this.available,
+  });
+
+  final String username;
+  final String fullName;
+  final String division;
+  final String divisionLabel;
+  final int baseQuota;
+  final int adjustment;
+  final int quota;
+  final int used;
+  final int pending;
+  final int remaining;
+  final int available;
 }
 
 /// Satu baris penyesuaian kuota (nilai [days] negatif = pengurangan).

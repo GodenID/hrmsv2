@@ -880,6 +880,74 @@ Router leaveRouter(Db db, Config cfg) {
     }
   });
 
+  // Rekap kuota cuti tahunan semua karyawan aktif (Super Admin), untuk
+  // ditampilkan sekaligus di halaman Cuti bersama / Potong kuota.
+  r.get('/leave/quotas', (Request req) async {
+    try {
+      await requireSuperadmin(req);
+      final year = yearOf(req);
+      final rows = await db.pool.execute(Sql.named('''
+        SELECT u.username, u.full_name, u.division, d.label AS division_label,
+               COALESCE(adj.adj, 0) AS adj,
+               COALESCE(lv.used, 0) AS used,
+               COALESCE(lv.pending, 0) AS pending
+        FROM users u
+        LEFT JOIN divisions d ON d.code = u.division
+        LEFT JOIN (
+          SELECT user_id, SUM(days) AS adj
+          FROM leave_quota_adjustments
+          WHERE year = @y
+          GROUP BY user_id
+        ) adj ON adj.user_id = u.id
+        LEFT JOIN (
+          SELECT user_id,
+                 SUM(CASE WHEN status='approved' THEN working_days ELSE 0 END) AS used,
+                 SUM(CASE WHEN status='pending' THEN working_days ELSE 0 END) AS pending
+          FROM leave_requests
+          WHERE type='annual' AND status IN ('approved','pending')
+            AND start_date >= @s AND start_date < @e
+          GROUP BY user_id
+        ) lv ON lv.user_id = u.id
+        WHERE u.active = true
+        ORDER BY u.full_name ASC
+      '''), parameters: {
+        'y': year,
+        's': '$year-01-01',
+        'e': '${year + 1}-01-01',
+      });
+      return json({
+        'year': year,
+        'employees': [
+          for (final row in rows)
+            () {
+              final m = row.toColumnMap();
+              final adj = (m['adj'] as num).toInt();
+              final quota = (annualQuota + adj).clamp(0, annualQuota);
+              final used = (m['used'] as num).toInt();
+              final pending = (m['pending'] as num).toInt();
+              final remaining = (quota - used).clamp(0, quota);
+              final available = (remaining - pending).clamp(0, quota);
+              return {
+                'username': m['username'],
+                'fullName': m['full_name'],
+                'division': m['division'],
+                'divisionLabel': m['division_label'] ?? m['division'],
+                'baseQuota': annualQuota,
+                'adjustment': quota - annualQuota,
+                'quota': quota,
+                'used': used,
+                'pending': pending,
+                'remaining': remaining,
+                'available': available,
+              };
+            }(),
+        ],
+      });
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
+  });
+
   r.get('/leave/quota/<username>', (Request req, String username) async {
     try {
       await requireSuperadmin(req);

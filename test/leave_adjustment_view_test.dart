@@ -41,6 +41,23 @@ class _FakeLeave implements LeaveRepository {
   Future<List<LeaveQuotaBatch>> fetchQuotaBatches(AuthUser actor) async => const [];
 
   @override
+  Future<List<LeaveQuotaSummary>> fetchQuotas(AuthUser actor, {int? year}) async => const [
+        LeaveQuotaSummary(
+          username: 'rani',
+          fullName: 'Rani Kusuma',
+          division: 'bd',
+          divisionLabel: 'Business Development',
+          baseQuota: 12,
+          adjustment: -2,
+          quota: 10,
+          used: 0,
+          pending: 0,
+          remaining: 10,
+          available: 10,
+        ),
+      ];
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
@@ -186,6 +203,11 @@ void main() {
 
     await tester.tap(find.text('Potong kuota'));
     await tester.pump();
+
+    // Sisa kuota tiap karyawan tampil di daftar + pratinjau setelah dipotong.
+    expect(find.text('Sisa 10/10'), findsOneWidget);
+    expect(find.text('→ 8 hari'), findsOneWidget);
+
     await tester.tap(find.text('Potong kuota cuti'));
     await tester.pump();
 

@@ -46,6 +46,7 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
   String? _loadError;
   List<EmployeeAccount> _employees = [];
   List<LeaveQuotaBatch> _batches = const [];
+  Map<String, LeaveQuotaSummary> _quotas = const {};
   final _selected = <String>{};
   bool _initialized = false;
 
@@ -90,6 +91,9 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
         deps.leave.fetchQuotaBatches(user).catchError(
               (_) => const <LeaveQuotaBatch>[],
             ),
+        deps.leave.fetchQuotas(user).catchError(
+              (_) => const <LeaveQuotaSummary>[],
+            ),
       ]);
       final all = results[0] as List<EmployeeAccount>;
       if (!mounted) return;
@@ -100,6 +104,9 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
         ];
         _selected.addAll([for (final e in _employees) e.username]);
         _batches = results[1] as List<LeaveQuotaBatch>;
+        _quotas = {
+          for (final q in results[2] as List<LeaveQuotaSummary>) q.username: q,
+        };
       });
     } on AppException catch (e) {
       if (mounted) setState(() => _loadError = e.message);
@@ -487,6 +494,10 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
                                 '${_shown[i].position} · ${_shown[i].role.label}',
                                 style: textTheme.bodySmall,
                               ),
+                              secondary: _quotaTrailing(
+                                context,
+                                _quotas[_shown[i].username],
+                              ),
                               controlAffinity: ListTileControlAffinity.leading,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 8,
@@ -639,6 +650,61 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
     }
   }
 
+  Future<void> _loadQuotas() async {
+    try {
+      final user = SessionScope.userOf(context);
+      final list = await AppScope.of(context).leave.fetchQuotas(user);
+      if (!mounted) return;
+      setState(() {
+        _quotas = {for (final q in list) q.username: q};
+      });
+    } catch (_) {
+      // Abaikan: rekap kuota bukan data utama.
+    }
+  }
+
+  /// Kolom kanan daftar karyawan: sisa kuota cuti dan pratinjau setelah
+  /// dipotong (mode "Potong kuota").
+  Widget? _quotaTrailing(BuildContext context, LeaveQuotaSummary? q) {
+    if (q == null) return null;
+    final textTheme = Theme.of(context).textTheme;
+    final quotaAfter = _mode == 1 && _quotaDays > 0
+        ? (q.quota - _quotaDays).clamp(0, q.quota)
+        : null;
+    final remainingAfter = quotaAfter == null
+        ? null
+        : (quotaAfter - q.used).clamp(0, quotaAfter);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          'Sisa ${q.remaining}/${q.quota}',
+          style: textTheme.bodySmall?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: q.remaining <= 0 ? context.danger : context.ink,
+          ),
+        ),
+        const SizedBox(height: 2),
+        if (remainingAfter != null)
+          Text(
+            '→ $remainingAfter hari',
+            style: textTheme.bodySmall?.copyWith(
+              fontSize: 11,
+              color: context.accentText,
+              fontWeight: FontWeight.w600,
+            ),
+          )
+        else
+          Text(
+            '${q.used} terpakai',
+            style: textTheme.bodySmall?.copyWith(fontSize: 11),
+          ),
+      ],
+    );
+  }
+
   Future<void> _cancelBatch(LeaveQuotaBatch b) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -672,7 +738,7 @@ class _CollectiveLeavePageState extends State<CollectiveLeavePage> {
         batchId: b.batchId,
       );
       if (!mounted) return;
-      await _loadBatches();
+      await Future.wait([_loadBatches(), _loadQuotas()]);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

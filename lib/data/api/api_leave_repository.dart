@@ -292,6 +292,37 @@ class ApiLeaveRepository implements LeaveRepository {
   }
 
   @override
+  Future<List<LeaveQuotaSummary>> fetchQuotas(
+    AuthUser actor, {
+    int? year,
+  }) async {
+    final uri = Uri.parse('$_base/leave/quotas').replace(
+      queryParameters: year == null ? null : {'year': '$year'},
+    );
+    final res = await _client.get(uri, headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return List<LeaveQuotaSummary>.unmodifiable(
+      [
+        for (final e in (m['employees'] as List? ?? []))
+          LeaveQuotaSummary(
+            username: (_map(e)['username'] ?? '').toString(),
+            fullName: (_map(e)['fullName'] ?? '').toString(),
+            division: (_map(e)['division'] ?? '').toString(),
+            divisionLabel: (_map(e)['divisionLabel'] ?? '').toString(),
+            baseQuota: (_map(e)['baseQuota'] as num?)?.toInt() ?? 12,
+            adjustment: (_map(e)['adjustment'] as num?)?.toInt() ?? 0,
+            quota: (_map(e)['quota'] as num?)?.toInt() ?? 12,
+            used: (_map(e)['used'] as num?)?.toInt() ?? 0,
+            pending: (_map(e)['pending'] as num?)?.toInt() ?? 0,
+            remaining: (_map(e)['remaining'] as num?)?.toInt() ?? 0,
+            available: (_map(e)['available'] as num?)?.toInt() ?? 0,
+          ),
+      ],
+    );
+  }
+
+  @override
   Future<LeaveQuota> fetchQuota(
     AuthUser actor, {
     required String username,
