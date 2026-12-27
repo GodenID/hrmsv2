@@ -1646,6 +1646,8 @@ class _KpiTemplatesDialog extends StatefulWidget {
 class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
   List<KpiTemplate> _templates = const [];
   List<MasterDivision> _divisions = const [];
+  List<KpiCompany> _companies = const [];
+  List<EmployeeAccount> _employees = const [];
   bool _loading = true;
   bool _busy = false;
   bool _changed = false;
@@ -1670,11 +1672,19 @@ class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
       final results = await Future.wait<Object?>([
         deps.kpi.fetchTemplates(widget.user),
         deps.master.fetchDivisions(widget.user),
+        deps.kpi.fetchCompanies(widget.user).catchError(
+              (_) => const <KpiCompany>[],
+            ),
+        deps.employees.fetchEmployees(widget.user).catchError(
+              (_) => const <EmployeeAccount>[],
+            ),
       ]);
       if (!mounted) return;
       setState(() {
         _templates = results[0] as List<KpiTemplate>;
         _divisions = results[1] as List<MasterDivision>;
+        _companies = results[2] as List<KpiCompany>;
+        _employees = results[3] as List<EmployeeAccount>;
         _loading = false;
       });
     } catch (e) {
@@ -1692,6 +1702,7 @@ class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
       builder: (_) => _TemplateEditorDialog(
         user: widget.user,
         divisions: _divisions,
+        companies: _companies,
         existing: template,
       ),
     );
@@ -1702,41 +1713,25 @@ class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
   }
 
   Future<void> _apply(KpiTemplate t) async {
-    final ok = await showKpiConfirm(
+    final res = await showDialog<({int applied, int skipped})>(
       context: context,
-      title: 'Terapkan template?',
-      message:
-          'Template "${t.name}" akan ditambahkan ke semua karyawan aktif di divisi ${t.divisionLabel}. Indikator yang sudah ada dengan nama & tipe sama tidak diduplikasi.',
-      confirmLabel: 'Terapkan',
+      builder: (_) => _ApplyTemplateDialog(
+        user: widget.user,
+        template: t,
+        employees: _employees,
+        companies: _companies,
+      ),
     );
-    if (ok != true || !mounted) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final deps = AppScope.of(context);
-      final res = await deps.kpi.applyTemplate(actor: widget.user, id: t.id);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _changed = true;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${res.applied} indikator ditambahkan, ${res.skipped} dilewati (sudah ada)',
-          ),
+    if (res == null || !mounted) return;
+    _changed = true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${res.applied} indikator ditambahkan, ${res.skipped} dilewati (sudah ada)',
         ),
-      );
-      _load();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = _cleanError(e);
-      });
-    }
+      ),
+    );
+    _load();
   }
 
   Future<void> _unapply(KpiTemplate t) async {
@@ -1916,7 +1911,9 @@ class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      it.title,
+                      it.isGeneral
+                          ? it.title
+                          : '${it.title} · ${it.entityName ?? 'Perusahaan'}',
                       style: textTheme.bodySmall?.copyWith(color: context.ink),
                     ),
                   ),
@@ -1946,7 +1943,7 @@ class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
                 ),
                 onPressed: _busy ? null : () => _apply(t),
                 icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
-                label: Text('Terapkan ke ${t.divisionLabel}'),
+                label: const Text('Terapkan'),
               ),
               if (t.appliedCount > 0)
                 OutlinedButton.icon(
@@ -1984,15 +1981,297 @@ class _KpiTemplatesDialogState extends State<_KpiTemplatesDialog> {
   }
 }
 
+/// Dialog admin: terapkan template ke karyawan terpilih & perusahaan tertentu.
+class _ApplyTemplateDialog extends StatefulWidget {
+  const _ApplyTemplateDialog({
+    required this.user,
+    required this.template,
+    required this.employees,
+    required this.companies,
+  });
+  final AuthUser user;
+  final KpiTemplate template;
+  final List<EmployeeAccount> employees;
+  final List<KpiCompany> companies;
+
+  @override
+  State<_ApplyTemplateDialog> createState() => _ApplyTemplateDialogState();
+}
+
+class _ApplyTemplateDialogState extends State<_ApplyTemplateDialog> {
+  late final List<EmployeeAccount> _divisionEmployees;
+  late final List<({String id, String name})> _templateCompanies;
+  final Set<String> _selectedUsernames = {};
+  final Set<String> _selectedEntityIds = {};
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _divisionEmployees = [
+      for (final e in widget.employees)
+        if (e.active && e.division.code == widget.template.division) e,
+    ]..sort(
+        (a, b) =>
+            a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()),
+      );
+    _selectedUsernames.addAll(_divisionEmployees.map((e) => e.username));
+
+    final companyNames = {for (final c in widget.companies) c.id: c.name};
+    final extraNames = <String, String>{};
+    final ids = <String>[];
+    for (final it in widget.template.items) {
+      final id = it.entityId;
+      if (it.isGeneral || id == null || ids.contains(id)) continue;
+      ids.add(id);
+      if (it.entityName != null && it.entityName!.isNotEmpty) {
+        extraNames[id] = it.entityName!;
+      }
+    }
+    _templateCompanies = [
+      for (final id in ids)
+        (
+          id: id,
+          name: (companyNames[id]?.isNotEmpty ?? false)
+              ? companyNames[id]!
+              : (extraNames[id] ?? 'Perusahaan'),
+        ),
+    ];
+    _selectedEntityIds.addAll(ids);
+  }
+
+  bool get _companiesReady =>
+      _templateCompanies.isEmpty || _selectedEntityIds.isNotEmpty;
+
+  List<KpiTemplateItem> get _effectiveItems =>
+      filterTemplateItemsByEntity(widget.template, _selectedEntityIds);
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final items = _effectiveItems;
+    if (_selectedUsernames.isEmpty) {
+      setState(() => _error = 'Pilih minimal satu karyawan.');
+      return;
+    }
+    if (!_companiesReady || items.isEmpty) {
+      setState(() => _error = 'Pilih minimal satu perusahaan.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final res = await AppScope.of(context).kpi.applyTemplate(
+            actor: widget.user,
+            id: widget.template.id,
+            usernames: _selectedUsernames.toList(),
+            entityIds: _templateCompanies.isEmpty
+                ? const []
+                : _selectedEntityIds.toList(),
+          );
+      if (!mounted) return;
+      Navigator.of(context).pop(res);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = _cleanError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final items = _effectiveItems;
+    final total = _companiesReady
+        ? _selectedUsernames.length * items.length
+        : 0;
+    final allSelected = _divisionEmployees.isNotEmpty &&
+        _selectedUsernames.length == _divisionEmployees.length;
+
+    return AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: _dialogRadius),
+      insetPadding: const EdgeInsets.all(20),
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 6),
+      contentPadding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Terapkan "${widget.template.name}"'),
+          const SizedBox(height: 3),
+          Text(widget.template.divisionLabel, style: textTheme.bodySmall),
+        ],
+      ),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_error != null) ...[
+              FormErrorBanner(message: _error!),
+              const SizedBox(height: 12),
+            ],
+            if (_templateCompanies.isNotEmpty) ...[
+              Text('Perusahaan yang berlaku', style: textTheme.labelMedium),
+              const SizedBox(height: 4),
+              Text(
+                'Centang perusahaan yang dipegang karyawan. Indikator umum '
+                '(tanpa perusahaan) selalu ikut.',
+                style: textTheme.bodySmall,
+              ),
+              const SizedBox(height: 4),
+              for (final c in _templateCompanies)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _selectedEntityIds.contains(c.id),
+                  onChanged: _saving
+                      ? null
+                      : (v) {
+                          setState(() {
+                            if (v == true) {
+                              _selectedEntityIds.add(c.id);
+                            } else {
+                              _selectedEntityIds.remove(c.id);
+                            }
+                          });
+                        },
+                  title: Text(c.name, style: textTheme.bodyMedium),
+                ),
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Karyawan (${widget.template.divisionLabel})',
+                    style: textTheme.labelMedium,
+                  ),
+                ),
+                TextButton(
+                  onPressed: _saving
+                      ? null
+                      : () {
+                          setState(() {
+                            if (allSelected) {
+                              _selectedUsernames.clear();
+                            } else {
+                              _selectedUsernames.addAll(
+                                _divisionEmployees.map((e) => e.username),
+                              );
+                            }
+                          });
+                        },
+                  child: Text(allSelected ? 'Kosongkan' : 'Pilih semua'),
+                ),
+              ],
+            ),
+            if (_divisionEmployees.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Tidak ada karyawan aktif di divisi ini.',
+                  style: textTheme.bodySmall,
+                ),
+              )
+            else
+              for (final e in _divisionEmployees)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _selectedUsernames.contains(e.username),
+                  onChanged: _saving
+                      ? null
+                      : (v) {
+                          setState(() {
+                            if (v == true) {
+                              _selectedUsernames.add(e.username);
+                            } else {
+                              _selectedUsernames.remove(e.username);
+                            }
+                          });
+                        },
+                  title: Text(e.fullName, style: textTheme.bodyMedium),
+                  subtitle: Text(e.username, style: textTheme.bodySmall),
+                ),
+            const SizedBox(height: 8),
+            Text(
+              'Indikator yang ikut (${items.length})',
+              style: textTheme.labelMedium,
+            ),
+            const SizedBox(height: 4),
+            if (items.isEmpty)
+              Text(
+                'Tidak ada indikator untuk perusahaan yang dipilih.',
+                style: textTheme.bodySmall,
+              )
+            else
+              for (final it in items)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Text(
+                    '• ${it.title}'
+                    '${it.isGeneral ? '' : ' · ${it.entityName ?? 'Perusahaan'}'}',
+                    style: textTheme.bodySmall,
+                  ),
+                ),
+            const SizedBox(height: 10),
+            Text(
+              total > 0
+                  ? 'Akan menambahkan $total indikator ke '
+                      '${_selectedUsernames.length} karyawan. Indikator yang '
+                      'sudah ada (nama, tipe, dan perusahaan sama) dilewati.'
+                  : 'Pilih minimal satu karyawan dan satu perusahaan.',
+              style: textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        FilledButton.icon(
+          onPressed: _saving || total == 0 ? null : _submit,
+          icon: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Icon(Icons.playlist_add_check_rounded, size: 18),
+          label: Text(_saving ? 'Menerapkan…' : 'Terapkan $total indikator'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Form tambah / ubah template KPI beserta daftar indikatornya.
 class _TemplateEditorDialog extends StatefulWidget {
   const _TemplateEditorDialog({
     required this.user,
     required this.divisions,
+    required this.companies,
     this.existing,
   });
   final AuthUser user;
   final List<MasterDivision> divisions;
+  final List<KpiCompany> companies;
   final KpiTemplate? existing;
 
   @override
@@ -2003,7 +2282,7 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
   final _name = TextEditingController();
   String _division = '';
   bool _active = true;
-  final List<({TextEditingController title, TextEditingController dailyTarget, String kind})> _items = [];
+  final List<({TextEditingController title, TextEditingController dailyTarget, String kind, String? entityId})> _items = [];
   bool _saving = false;
   String? _error;
 
@@ -2022,6 +2301,7 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
             text: it.dailyTarget == null ? '' : formatNumber(it.dailyTarget!),
           ),
           kind: it.kind,
+          entityId: it.isGeneral ? null : it.entityId,
         ));
       }
     } else {
@@ -2031,6 +2311,7 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
         title: TextEditingController(),
         dailyTarget: TextEditingController(),
         kind: 'project',
+        entityId: null,
       ));
     }
   }
@@ -2073,6 +2354,7 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
         title: title,
         kind: it.kind,
         dailyTarget: dailyTarget,
+        entityId: it.entityId,
       ));
     }
     setState(() {
@@ -2164,6 +2446,7 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
                             title: TextEditingController(),
                             dailyTarget: TextEditingController(),
                             kind: 'project',
+                            entityId: null,
                           ));
                         }),
                 icon: const Icon(Icons.add_rounded, size: 18),
@@ -2248,6 +2531,7 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
                                 title: it.title,
                                 dailyTarget: it.dailyTarget,
                                 kind: v ?? 'project',
+                                entityId: it.entityId,
                               );
                             }),
                   ),
@@ -2266,6 +2550,42 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
                   ),
                 ],
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: _SelectField<String>(
+              label: 'Perusahaan (opsional)',
+              value: it.entityId ?? '',
+              items: [
+                const DropdownMenuItem(
+                  value: '',
+                  child: Text('Umum (semua perusahaan)'),
+                ),
+                for (final c in widget.companies)
+                  DropdownMenuItem(
+                    value: c.id,
+                    child: Text(c.active ? c.name : '${c.name} (nonaktif)'),
+                  ),
+                if (it.entityId != null &&
+                    it.entityId!.isNotEmpty &&
+                    !widget.companies.any((c) => c.id == it.entityId))
+                  DropdownMenuItem(
+                    value: it.entityId!,
+                    child: const Text('Perusahaan (tidak ditemukan)'),
+                  ),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (v) => setState(() {
+                        _items[index] = (
+                          title: it.title,
+                          dailyTarget: it.dailyTarget,
+                          kind: it.kind,
+                          entityId: (v == null || v.isEmpty) ? null : v,
+                        );
+                      }),
             ),
           ),
           const SizedBox(height: 6),

@@ -107,11 +107,19 @@ class KpiTemplateItem {
     required this.title,
     required this.kind,
     this.dailyTarget,
+    this.entityId,
+    this.entityName,
   });
   final String id;
   final String title;
   final String kind;
   final double? dailyTarget;
+
+  /// Perusahaan pemilik item; null = umum (semua perusahaan).
+  final String? entityId;
+  final String? entityName;
+
+  bool get isGeneral => entityId == null || entityId!.isEmpty;
 }
 
 /// Draft indikator saat membuat/mengubah template.
@@ -120,10 +128,25 @@ class KpiTemplateItemDraft {
     required this.title,
     required this.kind,
     this.dailyTarget,
+    this.entityId,
   });
   final String title;
   final String kind;
   final double? dailyTarget;
+  final String? entityId;
+}
+
+/// Item template yang berlaku untuk perusahaan terpilih.
+/// Item umum (tanpa perusahaan) selalu ikut; [selectedEntityIds] kosong berarti
+/// hanya item umum yang berlaku.
+List<KpiTemplateItem> filterTemplateItemsByEntity(
+  KpiTemplate template,
+  Set<String> selectedEntityIds,
+) {
+  return [
+    for (final it in template.items)
+      if (it.isGeneral || selectedEntityIds.contains(it.entityId)) it,
+  ];
 }
 
 /// Template KPI per divisi (mis. KPI Business Development).
@@ -227,7 +250,8 @@ abstract class KpiRepository {
   Future<({int applied, int skipped})> applyTemplate({
     required AuthUser actor,
     required String id,
-    String? username,
+    List<String> usernames = const [],
+    List<String> entityIds = const [],
   });
   Future<int> unapplyTemplate({required AuthUser actor, required String id});
   Future<List<KpiCompany>> fetchCompanies(AuthUser user);
@@ -391,6 +415,8 @@ class ApiKpiRepository implements KpiRepository {
                 title: (x['title'] ?? '').toString(),
                 kind: (x['kind'] ?? '').toString(),
                 dailyTarget: (x['dailyTarget'] as num?)?.toDouble(),
+                entityId: x['entityId']?.toString(),
+                entityName: x['entityName']?.toString(),
               );
             }(),
         ],
@@ -426,6 +452,7 @@ class ApiKpiRepository implements KpiRepository {
             'title': it.title,
             'kind': it.kind,
             'dailyTarget': it.dailyTarget,
+            'entityId': it.entityId,
           },
       ],
     });
@@ -446,12 +473,16 @@ class ApiKpiRepository implements KpiRepository {
   Future<({int applied, int skipped})> applyTemplate({
     required AuthUser actor,
     required String id,
-    String? username,
+    List<String> usernames = const [],
+    List<String> entityIds = const [],
   }) async {
     final res = await _client.post(
       Uri.parse('$_base/kpi/templates/$id/apply'),
       headers: await _h(),
-      body: jsonEncode({'username': username ?? ''}),
+      body: jsonEncode({
+        'usernames': usernames,
+        if (entityIds.isNotEmpty) 'entityIds': entityIds,
+      }),
     );
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
     final m = jsonDecode(res.body) as Map<String, dynamic>;

@@ -110,6 +110,8 @@ Router kpiRouter(Db db, Config cfg) {
     'title': m['title'],
     'kind': m['kind'],
     'dailyTarget': _num(m['daily_target']),
+    'entityId': m['entity_id'] == null ? null : m['entity_id'].toString(),
+    'entityName': m['entity_name'],
     'sortOrder': (m['sort_order'] as num?)?.toInt() ?? 0,
   };
 
@@ -124,10 +126,12 @@ Router kpiRouter(Db db, Config cfg) {
     if (rs.isEmpty) throw const _Http(404, 'Template tidak ditemukan.');
     final t = rs.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
     final items = await db.pool.execute(Sql.named('''
-      SELECT id, title, kind, daily_target, sort_order
-      FROM kpi_template_items
-      WHERE template_id = @id::uuid
-      ORDER BY sort_order ASC, created_at ASC
+      SELECT i.id, i.title, i.kind, i.daily_target, i.sort_order,
+             i.entity_id, c.name AS entity_name
+      FROM kpi_template_items i
+      LEFT JOIN kpi_companies c ON c.id = i.entity_id
+      WHERE i.template_id = @id::uuid
+      ORDER BY i.sort_order ASC, i.created_at ASC
     '''), parameters: {'id': id});
     final applied = await db.pool.execute(Sql.named(
       'SELECT COUNT(*)::int AS c FROM kpi_assignments WHERE template_id = @id::uuid'),
@@ -173,6 +177,7 @@ Router kpiRouter(Db db, Config cfg) {
     if (div.isEmpty) throw const _Http(404, 'Divisi tidak ditemukan.');
 
     const allowed = {'project', 'client', 'percent_admin', 'note', 'daily_task', 'monthly_target'};
+    final uuidRe = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
     final items = <Map<String, dynamic>>[];
     for (final raw in rawItems) {
       if (raw is! Map) throw const _Http(400, 'Data indikator tidak valid.');
@@ -181,16 +186,30 @@ Router kpiRouter(Db db, Config cfg) {
       final dailyTarget = raw['dailyTarget'] == null
           ? null
           : double.tryParse('${raw['dailyTarget']}');
+      final entityId = (raw['entityId'] ?? '').toString().trim();
       if (title.isEmpty || !allowed.contains(kind)) {
         throw const _Http(400, 'Nama & tipe indikator wajib diisi.');
       }
       if (dailyTarget != null && dailyTarget < 0) {
         throw const _Http(400, 'Target harian tidak valid.');
       }
+      if (entityId.isNotEmpty) {
+        if (!uuidRe.hasMatch(entityId)) {
+          throw const _Http(400, 'Perusahaan tidak valid.');
+        }
+        final ent = await db.pool.execute(
+          Sql.named('SELECT id FROM kpi_companies WHERE id=@e::uuid'),
+          parameters: {'e': entityId},
+        );
+        if (ent.isEmpty) {
+          throw const _Http(404, 'Perusahaan tidak ditemukan.');
+        }
+      }
       items.add({
         'title': title,
         'kind': kind,
         'dailyTarget': kind == 'daily_task' ? dailyTarget : null,
+        'entityId': entityId.isEmpty ? null : entityId,
       });
     }
 
@@ -222,14 +241,16 @@ Router kpiRouter(Db db, Config cfg) {
       for (var i = 0; i < items.length; i++) {
         final it = items[i];
         await tx.execute(Sql.named('''
-          INSERT INTO kpi_template_items(template_id, title, kind, daily_target, sort_order)
-          VALUES (@t::uuid, @title, @kind, @dt, @so)
+          INSERT INTO kpi_template_items(template_id, title, kind, daily_target,
+            sort_order, entity_id)
+          VALUES (@t::uuid, @title, @kind, @dt, @so, @eid::uuid)
         '''), parameters: {
           't': tid,
           'title': it['title'],
           'kind': it['kind'],
           'dt': it['dailyTarget'],
           'so': i,
+          'eid': it['entityId'],
         });
       }
       return tid;
@@ -294,50 +315,116 @@ Router kpiRouter(Db db, Config cfg) {
       final u = await me(req);
       if (!_isSuperAdmin(u)) return json({'error': 'Akses ditolak.'}, status: 403);
       final body = await readJson(req);
-      final targetUsername = (body['username'] as String? ?? '').trim();
       final tplRs = await db.pool.execute(Sql.named(
         'SELECT id, division FROM kpi_templates WHERE id=@id::uuid'),
         parameters: {'id': id});
       if (tplRs.isEmpty) return json({'error': 'Template tidak ditemukan.'}, status: 404);
       final division = (tplRs.first.toColumnMap()['division'] ?? '').toString();
-      final items = await db.pool.execute(Sql.named('''
-        SELECT title, kind, daily_target FROM kpi_template_items
+
+      // Filter perusahaan: kosong = semua item; bila diisi, hanya item untuk
+      // perusahaan terpilih + item umum (entity_id NULL).
+      final selectedEntityIds = <String>{};
+      final rawEntityIds = body['entityIds'];
+      if (rawEntityIds is List) {
+        for (final e in rawEntityIds) {
+          final v = e.toString().trim();
+          if (v.isNotEmpty) selectedEntityIds.add(v);
+        }
+      }
+      final itemRows = await db.pool.execute(Sql.named('''
+        SELECT title, kind, daily_target, entity_id FROM kpi_template_items
         WHERE template_id = @id::uuid
         ORDER BY sort_order ASC, created_at ASC
       '''), parameters: {'id': id});
-      if (items.isEmpty) return json({'error': 'Template belum punya indikator.'}, status: 400);
+      if (itemRows.isEmpty) return json({'error': 'Template belum punya indikator.'}, status: 400);
+      final items = <Map<String, dynamic>>[];
+      for (final row in itemRows) {
+        final m = row.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+        final eid = m['entity_id'] == null ? null : m['entity_id'].toString();
+        if (selectedEntityIds.isNotEmpty &&
+            eid != null &&
+            !selectedEntityIds.contains(eid)) {
+          continue;
+        }
+        items.add({
+          'title': (m['title'] ?? '').toString(),
+          'kind': (m['kind'] ?? '').toString(),
+          'daily_target': m['daily_target'],
+          'entity_id': eid,
+        });
+      }
+      if (items.isEmpty) {
+        return json({'error': 'Tidak ada indikator untuk perusahaan yang dipilih.'}, status: 400);
+      }
 
-      final users = targetUsername.isNotEmpty
-          ? await db.pool.execute(Sql.named(
-              'SELECT username FROM users WHERE username=@u AND active=true'),
-              parameters: {'u': targetUsername})
-          : await db.pool.execute(Sql.named(
-              'SELECT username FROM users WHERE division=@d AND active=true ORDER BY full_name ASC'),
-              parameters: {'d': division});
-      if (users.isEmpty) {
-        return json({'error': 'Tidak ada karyawan aktif di divisi ini.'}, status: 404);
+      // Pilih karyawan: `usernames` (baru) atau `username` (lama); kosong =
+      // semua karyawan aktif di divisi template.
+      final requested = <String>[];
+      final rawUsernames = body['usernames'];
+      if (rawUsernames is List) {
+        for (final raw in rawUsernames) {
+          final v = raw.toString().trim().toLowerCase();
+          if (v.isNotEmpty && !requested.contains(v)) requested.add(v);
+        }
+      }
+      final legacyUsername = (body['username'] as String? ?? '').trim().toLowerCase();
+      if (legacyUsername.isNotEmpty && !requested.contains(legacyUsername)) {
+        requested.add(legacyUsername);
+      }
+
+      List<String> targetUsernames;
+      if (requested.isNotEmpty) {
+        final activeRows = await db.pool.execute(Sql.named(
+          'SELECT username FROM users WHERE active=true'));
+        final byLower = <String, String>{};
+        for (final row in activeRows) {
+          final name = (row.toColumnMap()['username'] as Object).toString();
+          byLower[name.toLowerCase()] = name;
+        }
+        final missing = [for (final name in requested) if (!byLower.containsKey(name)) name];
+        if (missing.isNotEmpty) {
+          return json({'error': 'Karyawan tidak ditemukan atau nonaktif: ${missing.join(', ')}.'}, status: 404);
+        }
+        targetUsernames = [for (final name in requested) byLower[name]!];
+      } else {
+        final divRows = await db.pool.execute(Sql.named(
+          'SELECT username FROM users WHERE division=@d AND active=true ORDER BY full_name ASC'),
+          parameters: {'d': division});
+        targetUsernames = [
+          for (final row in divRows)
+            (row.toColumnMap()['username'] as Object).toString(),
+        ];
+        if (targetUsernames.isEmpty) {
+          return json({'error': 'Tidak ada karyawan aktif di divisi ini.'}, status: 404);
+        }
       }
 
       var applied = 0;
       var skipped = 0;
-      for (final row in users) {
-        final username = (row.toColumnMap()['username'] ?? '').toString();
-        for (final itemRow in items) {
-          final it = itemRow.toColumnMap();
+      for (final username in targetUsernames) {
+        for (final it in items) {
           final title = (it['title'] ?? '').toString();
           final kind = (it['kind'] ?? '').toString();
+          final entityId = it['entity_id'] as String?;
           final dup = await db.pool.execute(Sql.named('''
             SELECT id FROM kpi_assignments
             WHERE username=@u AND kind=@k AND lower(btrim(title))=lower(@t)
+              AND (entity_id IS NOT DISTINCT FROM @eid::uuid)
             LIMIT 1
-          '''), parameters: {'u': username, 'k': kind, 't': title.trim().toLowerCase()});
+          '''), parameters: {
+            'u': username,
+            'k': kind,
+            't': title.trim().toLowerCase(),
+            'eid': entityId,
+          });
           if (dup.isNotEmpty) {
             skipped++;
             continue;
           }
           await db.pool.execute(Sql.named('''
-            INSERT INTO kpi_assignments(username, title, kind, created_by, daily_target, template_id)
-            VALUES (@u, @t, @k, @by, @dt, @tid::uuid)
+            INSERT INTO kpi_assignments(username, title, kind, created_by,
+              daily_target, template_id, entity_id)
+            VALUES (@u, @t, @k, @by, @dt, @tid::uuid, @eid::uuid)
           '''), parameters: {
             'u': username,
             't': title,
@@ -345,6 +432,7 @@ Router kpiRouter(Db db, Config cfg) {
             'by': u['username'],
             'dt': kind == 'daily_task' ? _num(it['daily_target']) : null,
             'tid': id,
+            'eid': entityId,
           });
           applied++;
         }
