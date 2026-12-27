@@ -222,6 +222,15 @@ ReportSheetData attendanceSheet({
             o,
       ];
 
+  String slotTime(List<OvertimeRequest> list, OvertimeSlot slot) {
+    final times = [
+      for (final o in list)
+        if (o.slot == slot)
+          '${DateFormatId.time(o.start)} – ${DateFormatId.time(o.end)}',
+    ];
+    return times.isEmpty ? '—' : times.join('; ');
+  }
+
   final rows = <List<Object?>>[];
   final highlight = <int>{};
   final navyRows = <int>{};
@@ -297,9 +306,10 @@ ReportSheetData attendanceSheet({
         info?.clockInLocation ?? '—',
         info?.clockOutLocation ?? '—',
         overtimes.isEmpty ? '—' : 'Ya',
-        overtimes.isEmpty
-            ? '—'
-            : overtimes.map((o) => o.timeRangeLabel).join('; '),
+        slotTime(overtimes, OvertimeSlot.morning),
+        slotTime(overtimes, OvertimeSlot.evening),
+        overtimes.any((o) => o.slot == OvertimeSlot.sunday) ? 'Ya' : '—',
+        slotTime(overtimes, OvertimeSlot.single),
         overtimeMinutes == Duration.zero
             ? '—'
             : DateFormatId.duration(overtimeMinutes),
@@ -325,7 +335,10 @@ ReportSheetData attendanceSheet({
       'Lokasi in',
       'Lokasi out',
       'Lembur',
-      'Jam lembur',
+      'Lembur pagi',
+      'Lembur malam',
+      'Lembur minggu',
+      'Lembur reguler',
       'Durasi lembur',
       'Penyesuaian',
       'Alasan',

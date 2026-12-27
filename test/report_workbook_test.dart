@@ -118,12 +118,15 @@ void main() {
         end: DateTime(2026, 9, 28),
       );
       expect(sheet.rows.single[11], 'Ya');
-      expect(sheet.rows.single[12], '18:00 – 21:00');
-      expect(sheet.rows.single[13], '3 jam');
+      expect(sheet.rows.single[12], '—'); // Lembur pagi
+      expect(sheet.rows.single[13], '—'); // Lembur malam
+      expect(sheet.rows.single[14], '—'); // Lembur minggu
+      expect(sheet.rows.single[15], '18:00 – 21:00'); // Lembur reguler
+      expect(sheet.rows.single[16], '3 jam');
       expect(sheet.highlightRows, {0});
     });
 
-    test('dua slot lembur produksi mutiari tampil dalam satu baris', () {
+    test('lembur pagi dan malam produksi mutiari dipecah ke kolom sendiri', () {
       final day = DateTime(2026, 9, 28);
       final sheet = attendanceSheet(
         employees: [employee(username: 'bagas', fullName: 'Bagas')],
@@ -159,9 +162,22 @@ void main() {
         start: day,
         end: day,
       );
-      expect(sheet.rows.single[12],
-          'Lembur pagi 03:00 – 05:00; Lembur malam 20:00 – 22:00');
-      expect(sheet.rows.single[13], '4 jam');
+      expect(
+        sheet.header,
+        containsAll([
+          'Lembur pagi',
+          'Lembur malam',
+          'Lembur minggu',
+          'Lembur reguler',
+          'Durasi lembur',
+        ]),
+      );
+      expect(sheet.header, isNot(contains('Jam lembur')));
+      expect(sheet.rows.single[12], '03:00 – 05:00');
+      expect(sheet.rows.single[13], '20:00 – 22:00');
+      expect(sheet.rows.single[14], '—');
+      expect(sheet.rows.single[15], '—');
+      expect(sheet.rows.single[16], '4 jam');
       expect(sheet.highlightRows, {0});
     });
 
@@ -251,9 +267,9 @@ void main() {
         end: day,
       );
       final row = sheet.rows.single;
-      expect(row[14], 'Koreksi absensi');
-      expect(row[15], 'Lupa clock in');
-      expect(row[16], 'Sudah dicek');
+      expect(row[17], 'Koreksi absensi');
+      expect(row[18], 'Lupa clock in');
+      expect(row[19], 'Sudah dicek');
     });
 
     test('luar area disetujui masuk sheet Absensi; yang ditolak tidak', () {
@@ -307,9 +323,9 @@ void main() {
       );
       final row = sheet.rows.single;
       expect(row[6], '08:00');
-      expect(row[14], 'Luar area (Clock in)');
-      expect(row[15], 'Kunjungan client');
-      expect(row[16], 'Oke');
+      expect(row[17], 'Luar area (Clock in)');
+      expect(row[18], 'Kunjungan client');
+      expect(row[19], 'Oke');
     });
 
     test('koreksi belum disetujui tidak masuk sheet Absensi', () {
@@ -340,9 +356,9 @@ void main() {
         end: day,
       );
       final row = sheet.rows.single;
-      expect(row[14], '—');
-      expect(row[15], '—');
-      expect(row[16], '—');
+      expect(row[17], '—');
+      expect(row[18], '—');
+      expect(row[19], '—');
     });
   });
 
@@ -643,8 +659,11 @@ void main() {
         start: sunday,
         end: sunday,
       );
-      expect(sheet.rows.single[12], 'Lembur minggu');
+      expect(sheet.rows.single[12], '—');
       expect(sheet.rows.single[13], '—');
+      expect(sheet.rows.single[14], 'Ya');
+      expect(sheet.rows.single[15], '—');
+      expect(sheet.rows.single[16], '—');
       expect(sheet.navyRows, {0});
     });
 
