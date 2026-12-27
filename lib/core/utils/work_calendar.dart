@@ -58,14 +58,19 @@ abstract final class WorkCalendar {
   }
 
   /// Jumlah hari kerja (Senin–Jumat) dari [start] s.d. [end], inklusif.
-  /// Hari libur nasional belum diperhitungkan.
-  static int workingDaysBetween(DateTime start, DateTime end) {
+  /// Tanggal di [holidays] (hari libur nasional) tidak dihitung.
+  static int workingDaysBetween(
+    DateTime start,
+    DateTime end, {
+    Set<DateTime> holidays = const {},
+  }) {
     var day = dateOnly(start);
     final last = dateOnly(end);
     if (last.isBefore(day)) return 0;
+    final off = {for (final h in holidays) dateOnly(h)};
     var count = 0;
     while (!day.isAfter(last)) {
-      if (!isWeekend(day)) count++;
+      if (!isWeekend(day) && !off.contains(day)) count++;
       day = DateTime(day.year, day.month, day.day + 1);
     }
     return count;

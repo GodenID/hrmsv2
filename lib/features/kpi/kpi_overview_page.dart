@@ -28,8 +28,20 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
   String _division = '';
   String _sort = 'name'; // name|scoreAsc|scoreDesc
   Map<String, double?> _prevScores = const {};
+  Set<DateTime> _holidays = const {};
   final _search = TextEditingController();
   bool _didLoad = false;
+
+  KpiPeriod _periodFor(String ym) {
+    final parts = ym.split('-');
+    final y = int.parse(parts[0]);
+    final m = int.parse(parts[1]);
+    return KpiPeriod(
+      start: DateTime(y, m, 1),
+      end: DateTime(y, m + 1, 0),
+      holidays: _holidays,
+    );
+  }
 
   @override
   void initState() {
@@ -64,17 +76,34 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
       final deps = AppScope.of(context);
       final user = SessionScope.userOf(context);
       final prev = _previousMonth(_month);
+      final years = {
+        int.parse(_month.substring(0, 4)),
+        int.parse(prev.substring(0, 4)),
+      };
       final results = await Future.wait<Object?>([
         deps.kpi.fetchOverview(user, month: _month),
         deps.kpi.fetchOverview(user, month: prev).catchError(
               (_) => const <KpiEmployeeOverview>[],
             ),
+        for (final y in years)
+          deps.kpi.fetchHolidays(user, year: y).catchError(
+                (_) => const <KpiHoliday>[],
+              ),
       ]);
       final items = results[0] as List<KpiEmployeeOverview>;
       final prevItems = results[1] as List<KpiEmployeeOverview>;
+      final holidays = <DateTime>{
+        for (final list in results.skip(2))
+          for (final h in list as List<KpiHoliday>) WorkCalendar.dateOnly(h.date),
+      };
+      if (!mounted) return;
+      _holidays = holidays;
       final prevScores = <String, double?>{};
       for (final e in prevItems) {
-        prevScores[e.username] = kpiScoreOf(e.assignments);
+        prevScores[e.username] = kpiScoreOf(
+          e.assignments,
+          period: _periodFor(prev),
+        );
       }
       if (!mounted) return;
       setState(() {
@@ -195,6 +224,7 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
 
   Widget _buildContent(BuildContext context) {
     final today = WorkCalendar.dateOnly(DateTime.now());
+    final period = _periodFor(_month);
     final divisions = {
       for (final e in _items)
         if (e.divisionLabel.isNotEmpty) e.divisionLabel,
@@ -204,6 +234,7 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
       query: _search.text,
       division: _division,
       sort: _sort,
+      period: period,
     );
 
     var withDaily = 0;
@@ -212,7 +243,7 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
     var scoreCount = 0;
     var closingTotal = 0;
     for (final e in _items) {
-      final score = kpiScoreOf(e.assignments);
+      final score = kpiScoreOf(e.assignments, period: period);
       if (score != null) {
         scoreSum += score;
         scoreCount++;
@@ -223,7 +254,9 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
         if (daily.every((a) => kpiFilledOn(a, today))) filledToday++;
       }
       for (final a in e.assignments) {
-        if (a.kind == 'project') closingTotal += kpiMetricOf(a).actual.round();
+        if (a.kind == 'project') {
+          closingTotal += kpiMetricOf(a, period: period).actual.round();
+        }
       }
     }
     final avgScore = scoreCount > 0 ? scoreSum / scoreCount : null;
@@ -343,6 +376,7 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
               child: _OverviewEmployeeCard(
                 employee: e,
                 today: today,
+                period: period,
                 prevScore: _prevScores[e.username],
                 prevMonthLabel: prevLabel,
                 onTap: () => _openEmployee(e),
@@ -455,12 +489,14 @@ class _OverviewEmployeeCard extends StatelessWidget {
   const _OverviewEmployeeCard({
     required this.employee,
     required this.today,
+    this.period,
     required this.prevScore,
     required this.prevMonthLabel,
     required this.onTap,
   });
   final KpiEmployeeOverview employee;
   final DateTime today;
+  final KpiPeriod? period;
   final double? prevScore;
   final String prevMonthLabel;
   final VoidCallback onTap;
@@ -469,18 +505,18 @@ class _OverviewEmployeeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final assignments = employee.assignments;
-    final score = kpiScoreOf(assignments);
-    final targetCount = kpiTargetCount(assignments);
-    final achieved = kpiAchievedCount(assignments);
+    final score = kpiScoreOf(assignments, period: period);
+    final targetCount = kpiTargetCount(assignments, period: period);
+    final achieved = kpiAchievedCount(assignments, period: period);
     final noInput = assignments
-        .where((a) => kpiStatusOf(a) == KpiStatus.noInput)
+        .where((a) => kpiStatusOf(a, period: period) == KpiStatus.noInput)
         .length;
 
     final closing = assignments.where((a) => a.kind == 'project');
     var closingActual = 0;
     var closingTarget = 0.0;
     for (final a in closing) {
-      final m = kpiMetricOf(a);
+      final m = kpiMetricOf(a, period: period);
       closingActual += m.actual.round();
       closingTarget += m.target;
     }
@@ -489,7 +525,7 @@ class _OverviewEmployeeCard extends StatelessWidget {
     var clientActual = 0;
     var clientTarget = 0.0;
     for (final a in clientAssignments) {
-      final m = kpiMetricOf(a);
+      final m = kpiMetricOf(a, period: period);
       clientActual += m.inputCount;
       clientTarget += m.target;
     }

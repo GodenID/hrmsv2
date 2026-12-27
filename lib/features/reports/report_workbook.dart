@@ -758,18 +758,24 @@ KpiAssignment _filteredKpiAssignment(
 }
 
 /// Rekap KPI per karyawan per indikator (satu baris per indikator).
+/// [start]–[end] dipakai untuk menghitung target bulanan tugas harian dari
+/// hari kerja (Senin–Jumat, minus [holidays]).
 ReportSheetData kpiRecapSheet(
   List<KpiEmployeeOverview> employees, {
   DateTime? start,
   DateTime? end,
+  Set<DateTime> holidays = const {},
 }) {
+  final period = (start != null && end != null)
+      ? KpiPeriod(start: start, end: end, holidays: holidays)
+      : null;
   final sorted = [...employees]
     ..sort((a, b) => a.fullName.compareTo(b.fullName));
   final rows = <List<Object?>>[];
   for (final emp in sorted) {
     for (final original in emp.assignments) {
       final a = _filteredKpiAssignment(original, start, end);
-      final m = kpiMetricOf(a);
+      final m = kpiMetricOf(a, period: period);
       String targetStr = '—';
       String actualStr = '—';
       if (a.kind == 'project' || a.kind == 'monthly_target') {
@@ -784,6 +790,17 @@ ReportSheetData kpiRecapSheet(
       } else {
         actualStr = '${m.inputCount} catatan';
       }
+      String workingDaysStr = '—';
+      String filledDaysStr = '—';
+      String monthlyTotalStr = '—';
+      if (a.kind == 'daily_task') {
+        final summary = kpiDailySummaryOf(a, period: period);
+        workingDaysStr = summary.workingDays > 0
+            ? '${summary.workingDays}'
+            : '—';
+        filledDaysStr = '${summary.filledDays}';
+        monthlyTotalStr = formatNumber(summary.actual);
+      }
       rows.add([
         emp.fullName,
         emp.username,
@@ -794,7 +811,10 @@ ReportSheetData kpiRecapSheet(
         targetStr,
         actualStr,
         m.progress == null ? '—' : formatPercent(m.progress! * 100),
-        kpiStatusLabel(kpiStatusOf(a)),
+        kpiStatusLabel(kpiStatusOf(a, period: period)),
+        workingDaysStr,
+        filledDaysStr,
+        monthlyTotalStr,
       ]);
     }
   }
@@ -811,6 +831,9 @@ ReportSheetData kpiRecapSheet(
       'Realisasi',
       'Pencapaian',
       'Status',
+      'Hari kerja',
+      'Hari terisi',
+      'Total bulanan',
     ],
     rows: rows,
   );

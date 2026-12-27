@@ -11,6 +11,7 @@ KpiAssignment _a({
   String? entityId,
   String? entityName,
   double? dailyTarget,
+  DateTime? createdAt,
   List<KpiEntry> entries = const [],
 }) =>
     KpiAssignment(
@@ -23,7 +24,7 @@ KpiAssignment _a({
       entityId: entityId,
       entityName: entityName,
       createdBy: 'goden',
-      createdAt: DateTime(2026, 12, 1),
+      createdAt: createdAt ?? DateTime(2026, 12, 1),
       entries: entries,
     );
 
@@ -138,6 +139,107 @@ void main() {
       expect(kpiScoreOf(list), 75);
       expect(kpiTargetCount(list), 2);
       expect(kpiAchievedCount(list), 1);
+    });
+  });
+
+  group('target bulanan tugas harian dari hari kerja', () {
+    test('target bulanan = target per hari x hari kerja, libur tidak dihitung',
+        () {
+      final period = KpiPeriod(
+        start: DateTime(2026, 12, 1),
+        end: DateTime(2026, 12, 7),
+        holidays: {DateTime(2026, 12, 2)},
+      );
+      final a = _a(
+        kind: 'daily_task',
+        dailyTarget: 10,
+        entries: [
+          _e(
+            '1',
+            entryDate: DateTime(2026, 12, 1),
+            target: 10,
+            actual: 8,
+          ),
+          _e(
+            '2',
+            entryDate: DateTime(2026, 12, 3),
+            target: 10,
+            actual: 10,
+            done: true,
+          ),
+        ],
+      );
+      // 1-7 Des: Sel, Kam, Jum, Sen (Rab 2 Des libur) = 4 hari kerja.
+      expect(period.workingDaysFor(a), 4);
+      final m = kpiMetricOf(a, period: period);
+      expect(m.target, 40);
+      expect(m.actual, 18);
+      expect(m.progress, closeTo(0.45, 0.0001));
+      expect(kpiStatusOf(a, period: period), KpiStatus.belowTarget);
+
+      final summary = kpiDailySummaryOf(a, period: period);
+      expect(summary.target, 40);
+      expect(summary.actual, 18);
+      expect(summary.workingDays, 4);
+      expect(summary.filledDays, 2);
+      expect(summary.achievedDays, 1);
+    });
+
+    test('indikator dibuat di tengah periode dihitung sejak tanggal dibuat', () {
+      final period = KpiPeriod(
+        start: DateTime(2026, 12, 1),
+        end: DateTime(2026, 12, 7),
+      );
+      final a = _a(
+        kind: 'daily_task',
+        dailyTarget: 10,
+        createdAt: DateTime(2026, 12, 3),
+      );
+      // Dibuat Kamis 3 Des -> Kam, Jum, Sen = 3 hari kerja.
+      expect(period.workingDaysFor(a), 3);
+      expect(kpiMetricOf(a, period: period).target, 30);
+    });
+
+    test('tanpa period tetap memakai jumlah target entri', () {
+      final a = _a(
+        kind: 'daily_task',
+        dailyTarget: 10,
+        entries: [
+          _e(
+            '1',
+            entryDate: DateTime(2026, 12, 1),
+            target: 10,
+            actual: 10,
+          ),
+        ],
+      );
+      expect(kpiMetricOf(a).target, 10);
+      expect(kpiMetricOf(a).actual, 10);
+    });
+
+    test('skor KPI memakai target bulanan tugas harian', () {
+      final period = KpiPeriod(
+        start: DateTime(2026, 12, 1),
+        end: DateTime(2026, 12, 7),
+        holidays: {DateTime(2026, 12, 2)},
+      );
+      final a = _a(
+        id: 'd',
+        kind: 'daily_task',
+        dailyTarget: 10,
+        entries: [
+          _e(
+            '1',
+            entryDate: DateTime(2026, 12, 1),
+            target: 10,
+            actual: 20,
+          ),
+        ],
+      );
+      // Target 4 hari x 10 = 40, realisasi 20 -> 50%.
+      expect(kpiScoreOf([a], period: period), 50);
+      expect(kpiTargetCount([a], period: period), 1);
+      expect(kpiAchievedCount([a], period: period), 0);
     });
   });
 

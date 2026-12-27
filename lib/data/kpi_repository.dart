@@ -59,6 +59,10 @@ class KpiAssignment {
   final String fullName;
   final String title;
   final String kind; // project|client|percent_admin|note|daily_task|monthly_target
+
+  /// Tugas harian yang punya target per hari (mode terukur) atau tidak
+  /// (mode checklist). Hanya bermakna untuk kind `daily_task`.
+  bool get hasDailyTarget => dailyTarget != null && dailyTarget! > 0;
   final double? dailyTarget;
 
   /// Perusahaan / entitas pemilik indikator (null = umum).

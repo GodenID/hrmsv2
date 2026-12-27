@@ -1,7 +1,36 @@
 import 'package:flutter/widgets.dart';
 
 import '../../core/theme/theme_colors.dart';
+import '../../core/utils/work_calendar.dart';
 import '../../data/kpi_repository.dart';
+
+/// Rentang periode untuk menghitung target bulanan tugas harian dari hari
+/// kerja (Senin–Jumat, di luar hari libur). Untuk indikator yang dibuat di
+/// tengah periode, hitungan dimulai dari tanggal indikator dibuat.
+class KpiPeriod {
+  const KpiPeriod({
+    required this.start,
+    required this.end,
+    this.holidays = const {},
+  });
+
+  final DateTime start;
+  final DateTime end;
+  final Set<DateTime> holidays;
+
+  /// Jumlah hari kerja untuk indikator [a] pada periode ini.
+  int workingDaysFor(KpiAssignment a) {
+    final first = WorkCalendar.dateOnly(start);
+    final last = WorkCalendar.dateOnly(end);
+    final created = WorkCalendar.dateOnly(a.createdAt);
+    final from = created.isAfter(first) ? created : first;
+    return WorkCalendar.workingDaysBetween(
+      from,
+      last,
+      holidays: holidays,
+    );
+  }
+}
 
 /// Angka utama satu indikator KPI: target, realisasi, jumlah input.
 class KpiMetric {
@@ -24,7 +53,7 @@ class KpiMetric {
 /// Status otomatis satu indikator.
 enum KpiStatus { noInput, achieved, belowTarget, filled }
 
-KpiMetric kpiMetricOf(KpiAssignment a) {
+KpiMetric kpiMetricOf(KpiAssignment a, {KpiPeriod? period}) {
   final entries = a.entries;
   KpiEntry? targetEntry() =>
       entries.where((e) => e.note == '__target__').firstOrNull;
@@ -48,8 +77,13 @@ KpiMetric kpiMetricOf(KpiAssignment a) {
         inputCount: list.length,
       );
     case 'daily_task':
-      final target =
+      // Target bulanan tugas harian = target/hari × hari kerja bila period
+      // tersedia; tanpa period (mis. data lama) pakai jumlah target entri.
+      final entryTarget =
           entries.fold<double>(0, (s, e) => s + (e.targetValue ?? 0));
+      final target = (period != null && a.hasDailyTarget)
+          ? a.dailyTarget! * period.workingDaysFor(a)
+          : entryTarget;
       final actual =
           entries.fold<double>(0, (s, e) => s + (e.actualValue ?? 0));
       return KpiMetric(
@@ -86,8 +120,8 @@ KpiMetric kpiMetricOf(KpiAssignment a) {
   }
 }
 
-KpiStatus kpiStatusOf(KpiAssignment a) {
-  final m = kpiMetricOf(a);
+KpiStatus kpiStatusOf(KpiAssignment a, {KpiPeriod? period}) {
+  final m = kpiMetricOf(a, period: period);
   if (!m.hasInput) return KpiStatus.noInput;
   if (m.target > 0) {
     return m.actual >= m.target ? KpiStatus.achieved : KpiStatus.belowTarget;
@@ -123,21 +157,71 @@ Color kpiStatusColor(BuildContext context, KpiStatus s) {
 
 /// Skor KPI bulanan: rata-rata pencapaian (%) indikator yang punya target.
 /// null bila belum ada indikator bertarget.
-double? kpiScoreOf(List<KpiAssignment> assignments) {
+double? kpiScoreOf(List<KpiAssignment> assignments, {KpiPeriod? period}) {
   final list = <double>[];
   for (final a in assignments) {
-    final m = kpiMetricOf(a);
+    final m = kpiMetricOf(a, period: period);
     if (m.target > 0) list.add(m.actual / m.target);
   }
   if (list.isEmpty) return null;
   return list.reduce((a, b) => a + b) / list.length * 100;
 }
 
-int kpiTargetCount(List<KpiAssignment> assignments) =>
-    assignments.where((a) => kpiMetricOf(a).target > 0).length;
+int kpiTargetCount(List<KpiAssignment> assignments, {KpiPeriod? period}) =>
+    assignments.where((a) => kpiMetricOf(a, period: period).target > 0).length;
 
-int kpiAchievedCount(List<KpiAssignment> assignments) =>
-    assignments.where((a) => kpiStatusOf(a) == KpiStatus.achieved).length;
+int kpiAchievedCount(List<KpiAssignment> assignments, {KpiPeriod? period}) =>
+    assignments
+        .where((a) => kpiStatusOf(a, period: period) == KpiStatus.achieved)
+        .length;
+
+/// Ringkasan tugas harian untuk kartu KPI dan laporan KPI Rekap.
+class KpiDailySummary {
+  const KpiDailySummary({
+    required this.target,
+    required this.actual,
+    required this.workingDays,
+    required this.filledDays,
+    required this.achievedDays,
+  });
+
+  /// Target bulanan (target/hari × hari kerja bila period tersedia).
+  final double target;
+
+  /// Total realisasi (jumlah semua entri harian).
+  final double actual;
+
+  /// Jumlah hari kerja pada periode; 0 bila tidak dihitung.
+  final int workingDays;
+
+  /// Jumlah hari berbeda yang sudah diisi.
+  final int filledDays;
+
+  /// Jumlah hari yang realisasinya mencapai target harian.
+  final int achievedDays;
+
+  double? get progress => target > 0 ? actual / target : null;
+}
+
+KpiDailySummary kpiDailySummaryOf(
+  KpiAssignment a, {
+  KpiPeriod? period,
+}) {
+  final m = kpiMetricOf(a, period: period);
+  final dates = <DateTime>{
+    for (final e in a.entries)
+      WorkCalendar.dateOnly(e.entryDate ?? e.createdAt),
+  };
+  return KpiDailySummary(
+    target: m.target,
+    actual: m.actual,
+    workingDays: period != null && a.hasDailyTarget
+        ? period.workingDaysFor(a)
+        : 0,
+    filledDays: dates.length,
+    achievedDays: a.entries.where((e) => e.isDone).length,
+  );
+}
 
 /// Sudah adakah input tugas harian pada [date] untuk indikator ini.
 bool kpiFilledOn(KpiAssignment a, DateTime date) {
@@ -160,6 +244,7 @@ List<KpiEmployeeOverview> filterSortKpiOverview(
   String query = '',
   String division = '',
   String sort = 'name',
+  KpiPeriod? period,
 }) {
   final q = query.trim().toLowerCase();
   final filtered = [
@@ -173,8 +258,8 @@ List<KpiEmployeeOverview> filterSortKpiOverview(
   ];
   if (sort == 'scoreAsc' || sort == 'scoreDesc') {
     filtered.sort((a, b) {
-      final sa = kpiScoreOf(a.assignments);
-      final sb = kpiScoreOf(b.assignments);
+      final sa = kpiScoreOf(a.assignments, period: period);
+      final sb = kpiScoreOf(b.assignments, period: period);
       if (sa == null && sb == null) return a.fullName.compareTo(b.fullName);
       if (sa == null) return 1;
       if (sb == null) return -1;

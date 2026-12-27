@@ -456,6 +456,14 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final holidayNames = <DateTime, String>{
       for (final h in _holidays) WorkCalendar.dateOnly(h.date): h.name,
     };
+    final monthParts = _month.split('-');
+    final monthYear = int.parse(monthParts[0]);
+    final monthNo = int.parse(monthParts[1]);
+    final period = KpiPeriod(
+      start: DateTime(monthYear, monthNo, 1),
+      end: DateTime(monthYear, monthNo + 1, 0),
+      holidays: holidayNames.keys.toSet(),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -502,7 +510,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
         ],
         if (assignments.isNotEmpty) ...[
           const SizedBox(height: 24),
-          _SummaryTiles(assignments: assignments),
+          _SummaryTiles(assignments: assignments, period: period),
         ],
         const SizedBox(height: 28),
         _buildSectionHeader(context, isAdmin),
@@ -512,7 +520,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
         else
           for (final g in groups) ...[
             if (showGroupHeader) ...[
-              _EntityGroupHeader(group: g),
+              _EntityGroupHeader(group: g, period: period),
               const SizedBox(height: 12),
             ],
             for (final a in g.assignments)
@@ -524,6 +532,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                   isOwner:
                       a.username == SessionScope.userOf(context).username,
                   canEditMonth: canEditMonth,
+                  period: period,
                   onAdd: () => _addEntry(a),
                   onEditAssignment: () => _editAssignment(a),
                   onSetTarget: () => _setMonthlyTarget(a),
@@ -838,8 +847,9 @@ class _StatTile extends StatelessWidget {
 }
 
 class _SummaryTiles extends StatelessWidget {
-  const _SummaryTiles({required this.assignments});
+  const _SummaryTiles({required this.assignments, this.period});
   final List<KpiAssignment> assignments;
+  final KpiPeriod? period;
 
   @override
   Widget build(BuildContext context) {
@@ -850,10 +860,13 @@ class _SummaryTiles extends StatelessWidget {
     var hasClient = false;
     var dailyDone = 0;
     var dailyTotal = 0;
+    var dailyActual = 0.0;
+    var dailyTarget = 0.0;
+    var hasDaily = false;
     double? percentValue;
 
     for (final a in assignments) {
-      final metric = kpiMetricOf(a);
+      final metric = kpiMetricOf(a, period: period);
       switch (a.kind) {
         case 'project':
           hasProject = true;
@@ -868,15 +881,18 @@ class _SummaryTiles extends StatelessWidget {
           if (a.entries.isNotEmpty) percentValue = a.entries.first.percentValue;
           break;
         case 'daily_task':
+          hasDaily = true;
           dailyTotal += metric.inputCount;
           dailyDone += a.entries.where((e) => e.isDone).length;
+          dailyActual += metric.actual;
+          dailyTarget += metric.target;
           break;
       }
     }
 
-    final score = kpiScoreOf(assignments);
-    final targetCount = kpiTargetCount(assignments);
-    final achievedCount = kpiAchievedCount(assignments);
+    final score = kpiScoreOf(assignments, period: period);
+    final targetCount = kpiTargetCount(assignments, period: period);
+    final achievedCount = kpiAchievedCount(assignments, period: period);
 
     final tiles = <Widget>[
       _StatTile(label: 'Indikator', value: '${assignments.length}'),
@@ -893,8 +909,13 @@ class _SummaryTiles extends StatelessWidget {
               ? '$clientCount/${formatNumber(clientTarget)}'
               : '$clientCount',
         ),
-      if (dailyTotal > 0)
-        _StatTile(label: 'Tugas harian', value: '$dailyDone/$dailyTotal selesai'),
+      if (hasDaily)
+        _StatTile(
+          label: 'Tugas harian',
+          value: dailyTarget > 0
+              ? '${formatNumber(dailyActual)}/${formatNumber(dailyTarget)}'
+              : '$dailyDone/$dailyTotal selesai',
+        ),
       if (percentValue != null)
         _StatTile(
           label: 'Keuntungan',
@@ -1641,8 +1662,9 @@ class _KpiGroup {
 
 /// Header grup per perusahaan: nama perusahaan + ringkasan target/progress.
 class _EntityGroupHeader extends StatelessWidget {
-  const _EntityGroupHeader({required this.group});
+  const _EntityGroupHeader({required this.group, this.period});
   final _KpiGroup group;
+  final KpiPeriod? period;
 
   @override
   Widget build(BuildContext context) {
@@ -1655,7 +1677,7 @@ class _EntityGroupHeader extends StatelessWidget {
     var countActual = 0.0;
 
     for (final a in group.assignments) {
-      final m = kpiMetricOf(a);
+      final m = kpiMetricOf(a, period: period);
       if (a.kind == 'project' || a.kind == 'monthly_target') {
         currencyTarget += m.target;
         currencyActual += m.actual;
@@ -1802,6 +1824,7 @@ class _AssignmentCard extends StatelessWidget {
     required this.isAdmin,
     required this.isOwner,
     required this.canEditMonth,
+    this.period,
     required this.onAdd,
     required this.onEditAssignment,
     required this.onSetTarget,
@@ -1813,6 +1836,7 @@ class _AssignmentCard extends StatelessWidget {
   final bool isAdmin;
   final bool isOwner;
   final bool canEditMonth;
+  final KpiPeriod? period;
   final VoidCallback onAdd;
   final VoidCallback onEditAssignment;
   final VoidCallback onSetTarget;
@@ -1839,7 +1863,7 @@ class _AssignmentCard extends StatelessWidget {
     final style = kpiKindStyle(context, assignment.kind);
     final textTheme = Theme.of(context).textTheme;
     final visible = _visibleEntries;
-    final status = kpiStatusOf(assignment);
+    final status = kpiStatusOf(assignment, period: period);
     final statusColor = kpiStatusColor(context, status);
 
     return Container(
@@ -1881,14 +1905,27 @@ class _AssignmentCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        assignment.kind == 'daily_task' &&
-                                assignment.dailyTarget != null &&
-                                assignment.dailyTarget! > 0
-                            ? '${style.label} · target ${formatNumber(assignment.dailyTarget!)}/hari'
-                            : style.label,
-                        style: textTheme.bodySmall,
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          if (style.badge.isNotEmpty) ...[
+                            StatusChip(
+                              label: style.badge,
+                              tone: style.badgeTone,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Expanded(
+                            child: Text(
+                              assignment.kind == 'daily_task' &&
+                                      assignment.hasDailyTarget
+                                  ? 'Target ${formatNumber(assignment.dailyTarget!)}/hari · '
+                                      'total bulanan otomatis'
+                                  : style.label,
+                              style: textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Row(
@@ -2007,7 +2044,7 @@ class _AssignmentCard extends StatelessWidget {
   Widget _metricBlock(BuildContext context) {
     final entries = assignment.entries;
     final textTheme = Theme.of(context).textTheme;
-    final metric = kpiMetricOf(assignment);
+    final metric = kpiMetricOf(assignment, period: period);
     final target = metric.target;
     final figureStyle = textTheme.titleMedium?.copyWith(
       fontWeight: FontWeight.w600,
@@ -2173,8 +2210,47 @@ class _AssignmentCard extends StatelessWidget {
     }
 
     if (assignment.kind == 'daily_task') {
-      final done = entries.where((e) => e.isDone).length;
-      final pct = metric.progress;
+      final summary = kpiDailySummaryOf(assignment, period: period);
+      final pct = summary.progress;
+      final checklist = !assignment.hasDailyTarget;
+      final wd = summary.workingDays;
+      if (checklist) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${summary.achievedDays}/${summary.filledDays}',
+                        style: figureStyle,
+                      ),
+                      const SizedBox(height: 2),
+                      Text('hari selesai', style: textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${summary.filledDays}',
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text('hari terisi', style: textTheme.bodySmall),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2198,12 +2274,13 @@ class _AssignmentCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '$done/${entries.length}',
+                    formatNumber(summary.actual),
                     style: textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                  Text('hari selesai', style: textTheme.bodySmall),
+                  Text('total bulan ini', style: textTheme.bodySmall),
                 ],
               ),
             ],
@@ -2215,10 +2292,21 @@ class _AssignmentCard extends StatelessWidget {
           const SizedBox(height: 12),
           Wrap(
             children: [
-              _MiniStat(label: 'Total target', value: formatNumber(metric.target)),
               _MiniStat(
-                label: 'Total realisasi',
-                value: formatNumber(metric.actual),
+                label: wd > 0
+                    ? 'Target bulanan ($wd hari kerja)'
+                    : 'Total target',
+                value: formatNumber(summary.target),
+              ),
+              _MiniStat(
+                label: 'Hari terisi',
+                value: wd > 0
+                    ? '${summary.filledDays}/$wd'
+                    : '${summary.filledDays}',
+              ),
+              _MiniStat(
+                label: 'Hari capai target',
+                value: '${summary.achievedDays}/${summary.filledDays}',
               ),
             ],
           ),

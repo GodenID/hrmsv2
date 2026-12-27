@@ -44,6 +44,7 @@ class _ReportsPageState extends State<ReportsPage> {
   List<CorrectionReviewItem>? _corrections;
   List<OutOfAreaReviewItem>? _outOfAreas;
   List<KpiEmployeeOverview> _kpi = const [];
+  Set<DateTime> _kpiHolidays = const {};
   List<LoanItem> _loans = const [];
 
   bool _isLoading = true;
@@ -164,20 +165,34 @@ class _ReportsPageState extends State<ReportsPage> {
       }
       if (!mounted) return;
       List<KpiEmployeeOverview> kpi = const [];
+      Set<DateTime> kpiHolidays = const {};
       if (_needsKpi) {
         final kpiMonths = {
           DateTime(_periodStart.year, _periodStart.month),
           DateTime(_periodEnd.year, _periodEnd.month),
         };
-        final parts = await Future.wait([
+        final years = {for (final m in kpiMonths) m.year};
+        final parts = await Future.wait<Object?>([
           for (final m in kpiMonths)
             deps.kpi.fetchOverview(
               user,
               month:
                   '${m.year.toString().padLeft(4, '0')}-${m.month.toString().padLeft(2, '0')}',
             ),
+          for (final y in years)
+            deps.kpi.fetchHolidays(user, year: y).catchError(
+                  (_) => const <KpiHoliday>[],
+                ),
         ]);
-        kpi = mergeKpiOverview(parts);
+        kpi = mergeKpiOverview([
+          for (var i = 0; i < kpiMonths.length; i++)
+            parts[i] as List<KpiEmployeeOverview>,
+        ]);
+        kpiHolidays = {
+          for (final list in parts.skip(kpiMonths.length))
+            for (final h in list as List<KpiHoliday>)
+              WorkCalendar.dateOnly(h.date),
+        };
       }
       List<LoanItem> loans = const [];
       if (_needsLoans) {
@@ -196,6 +211,7 @@ class _ReportsPageState extends State<ReportsPage> {
         _corrections = corrections;
         _outOfAreas = outOfAreas;
         _kpi = kpi;
+        _kpiHolidays = kpiHolidays;
         _loans = loans;
       });
     } on AppException catch (e) {
@@ -345,7 +361,12 @@ class _ReportsPageState extends State<ReportsPage> {
       );
     }
     if (_needsKpi) {
-      sheets.add(kpiRecapSheet(_kpi, start: _filterStart, end: _filterEnd));
+      sheets.add(kpiRecapSheet(
+        _kpi,
+        start: _filterStart,
+        end: _filterEnd,
+        holidays: _kpiHolidays,
+      ));
       sheets.add(kpiDetailSheet(_kpi, start: _filterStart, end: _filterEnd));
     }
     if (_needsLoans) {

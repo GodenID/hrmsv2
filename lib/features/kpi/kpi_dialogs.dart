@@ -338,6 +338,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: _kindOption(context, k),
                   ),
+                _kindHint(context, _kind),
               ],
               _buildEntitySection(context),
               if (_kind == 'daily_task') ...[
@@ -348,9 +349,10 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
                   keyboardType: TextInputType.number,
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   decoration: const InputDecoration(
-                    labelText: 'Target harian (opsional)',
+                    labelText: 'Target per hari (opsional)',
                     hintText: 'Mis. 13',
-                    helperText: 'Acuan realisasi tiap hari, mis. 13 invoice/hari',
+                    helperText: 'Acuan realisasi tiap hari, mis. 13 invoice/hari. '
+                        'Total bulanan dihitung dari hari kerja.',
                   ),
                 ),
                 if (!_isEdit) ...[
@@ -540,6 +542,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
     final textTheme = Theme.of(context).textTheme;
     final ids = _targetEntityIds;
     final isCount = _kind == 'client';
+    final isMonthlyKind = _kind == 'monthly_target';
     final formatters = [
       if (isCount) FilteringTextInputFormatter.digitsOnly else RupiahInputFormatter(),
     ];
@@ -550,7 +553,9 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
         keyboardType: TextInputType.number,
         inputFormatters: formatters,
         decoration: InputDecoration(
-          labelText: 'Target bulanan (opsional)',
+          labelText: isMonthlyKind
+              ? 'Target Rp bulan ini (opsional)'
+              : 'Target bulanan indikator (opsional)',
           prefixText: isCount ? null : 'Rp ',
           hintText: isCount ? 'Mis. 2' : 'Mis. 100.000.000',
         ),
@@ -560,7 +565,9 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Target bulanan per perusahaan (opsional)',
+          isMonthlyKind
+              ? 'Target Rp bulan ini per perusahaan (opsional)'
+              : 'Target bulanan per perusahaan (opsional)',
           style: textTheme.labelMedium,
         ),
         const SizedBox(height: 8),
@@ -631,6 +638,50 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Penjelasan singkat tipe yang sedang dipilih, termasuk contoh konkret.
+  Widget _kindHint(BuildContext context, String kind) {
+    final style = kpiKindStyle(context, kind);
+    final textTheme = Theme.of(context).textTheme;
+    final extra = switch (kind) {
+      'daily_task' =>
+        'Diisi tiap hari lewat form "Tugas hari ini". Total bulanan dihitung '
+            'otomatis dari realisasi harian; target bulanan = target/hari × '
+            'hari kerja.',
+      'monthly_target' =>
+        'Target nominal Rp untuk sebulan penuh; progress bisa ditambah '
+            'kapan saja di bulan berjalan.',
+      _ => '',
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: context.surfaceMuted,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: context.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (style.example.isNotEmpty) ...[
+            Text(
+              style.example,
+              style: textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          if (extra.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              extra,
+              style: textTheme.bodySmall?.copyWith(height: 1.5),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -2143,6 +2194,7 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
 
   Widget _itemEditor(BuildContext context, int index) {
     final it = _items[index];
+    final style = kpiKindStyle(context, it.kind);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.fromLTRB(12, 10, 4, 12),
@@ -2214,6 +2266,18 @@ class _TemplateEditorDialogState extends State<_TemplateEditorDialog> {
                   ),
                 ],
               ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Text(
+              style.example.isEmpty
+                  ? style.description
+                  : '${style.description} ${style.example}',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    height: 1.45,
+                  ),
             ),
           ),
         ],

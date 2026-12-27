@@ -777,6 +777,67 @@ void main() {
       final percent = sheet.rows[2];
       expect(percent[7], '18,5%');
       expect(percent[9], 'Terisi');
+      expect(closing[10], '—');
+      expect(closing[11], '—');
+      expect(closing[12], '—');
+    });
+
+    test('rekap KPI: tugas harian memakai hari kerja & total bulanan', () {
+      final sheet = kpiRecapSheet(
+        [
+          KpiEmployeeOverview(
+            username: 'rani',
+            fullName: 'Rani Kusuma',
+            division: 'finance',
+            divisionLabel: 'Finance',
+            position: 'Staf',
+            assignments: [
+              KpiAssignment(
+                id: 'd1',
+                username: 'rani',
+                fullName: 'Rani Kusuma',
+                title: 'Buat invoice',
+                kind: 'daily_task',
+                dailyTarget: 10,
+                createdBy: 'goden',
+                createdAt: DateTime(2026, 12, 1),
+                entries: [
+                  entry(
+                    'd-e1',
+                    entryDate: DateTime(2026, 12, 1),
+                    target: 10,
+                    actual: 10,
+                    done: true,
+                  ),
+                  entry(
+                    'd-e2',
+                    entryDate: DateTime(2026, 12, 3),
+                    target: 10,
+                    actual: 10,
+                    done: true,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+        start: DateTime(2026, 12, 1),
+        end: DateTime(2026, 12, 7),
+        holidays: {DateTime(2026, 12, 2)},
+      );
+      expect(
+        sheet.header,
+        containsAll(['Hari kerja', 'Hari terisi', 'Total bulanan']),
+      );
+      final row = sheet.rows.single;
+      // 1-7 Des: Sel, Kam, Jum, Sen (Rab 2 Des libur) = 4 hari kerja.
+      expect(row[6], '40'); // Target = 10/hari x 4 hari kerja
+      expect(row[7], '20'); // Realisasi
+      expect(row[8], '50%');
+      expect(row[9], 'Kurang');
+      expect(row[10], '4');
+      expect(row[11], '2');
+      expect(row[12], '20');
     });
 
     test('detail KPI: entri dengan nominal & client, baris target tidak ikut', () {
