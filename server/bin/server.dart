@@ -21,6 +21,7 @@ import 'package:prasasti_server/upload_handlers.dart';
 import 'package:prasasti_server/warning_handlers.dart';
 import 'package:prasasti_server/config.dart';
 import 'package:prasasti_server/db.dart';
+import 'package:prasasti_server/error_handler.dart';
 import 'package:prasasti_server/fcm.dart';
 import 'package:prasasti_server/employee_handlers.dart';
 
@@ -87,6 +88,7 @@ Future<void> main() async {
   final app = const Pipeline()
       .addMiddleware(logRequests())
       .addMiddleware(corsHeaders())
+      .addMiddleware(catchServerErrors())
       .addHandler((Request req) {
     final p = req.url.path;
     if (p.startsWith('employees') || p.startsWith('settings/')) {
