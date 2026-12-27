@@ -29,6 +29,93 @@ String? validateNik(String? v) {
   return null;
 }
 
+/// Nomor Induk Karyawan (employee_id): wajib, maks 16 karakter, format bebas.
+/// Sama dengan EmployeeRules.validateEmployeeId di Flutter.
+const int maxEmployeeIdLength = 16;
+
+String? validateEmployeeId(String? v) {
+  final s = (v ?? '').trim();
+  if (s.isEmpty) return 'Nomor Induk Karyawan wajib diisi';
+  if (s.length > maxEmployeeIdLength) {
+    return 'Nomor Induk Karyawan maksimal $maxEmployeeIdLength karakter';
+  }
+  return null;
+}
+
+/// Satu item update massal Nomor Induk Karyawan.
+class EmployeeIdUpdate {
+  const EmployeeIdUpdate({required this.username, required this.employeeId});
+
+  final String username;
+  final String employeeId;
+}
+
+/// Galat validasi update massal Nomor Induk Karyawan (status + pesan).
+class EmployeeIdBulkException implements Exception {
+  const EmployeeIdBulkException(this.status, this.message);
+
+  final int status;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Validasi payload `items` untuk PATCH /employees/bulk.
+/// Menolak daftar kosong, item tidak valid, username ganda, dan nomor induk
+/// ganda di dalam daftar yang sama.
+List<EmployeeIdUpdate> parseEmployeeIdUpdates(Object? rawItems) {
+  if (rawItems is! List || rawItems.isEmpty) {
+    throw const EmployeeIdBulkException(422, 'Daftar perubahan wajib diisi.');
+  }
+  if (rawItems.length > 500) {
+    throw const EmployeeIdBulkException(
+      422,
+      'Maksimal 500 karyawan per sekali ubah.',
+    );
+  }
+  final updates = <String, String>{};
+  final idOwners = <String, String>{};
+  for (final raw in rawItems) {
+    final m = raw is Map
+        ? raw.map((k, v) => MapEntry(k.toString(), v))
+        : const <String, dynamic>{};
+    final username =
+        ((m['username'] ?? '') as Object).toString().trim().toLowerCase();
+    if (username.isEmpty) {
+      throw const EmployeeIdBulkException(422, 'Username wajib diisi.');
+    }
+    final uErr = validateUsername(username);
+    if (uErr != null) {
+      throw EmployeeIdBulkException(422, '$uErr (username: "$username").');
+    }
+    final eid = ((m['employeeId'] ?? '') as Object).toString().trim();
+    final idErr = validateEmployeeId(eid);
+    if (idErr != null) {
+      throw EmployeeIdBulkException(422, '$idErr (username: $username).');
+    }
+    if (updates.containsKey(username)) {
+      throw EmployeeIdBulkException(
+        422,
+        'Username "$username" muncul lebih dari sekali.',
+      );
+    }
+    final prevOwner = idOwners[eid];
+    if (prevOwner != null) {
+      throw EmployeeIdBulkException(
+        409,
+        'Nomor Induk Karyawan "$eid" duplikat untuk $prevOwner dan $username.',
+      );
+    }
+    idOwners[eid] = username;
+    updates[username] = eid;
+  }
+  return [
+    for (final e in updates.entries)
+      EmployeeIdUpdate(username: e.key, employeeId: e.value),
+  ];
+}
+
 String? validateEmail(String? v) {
   final s = (v ?? '').trim();
   if (s.isEmpty) return 'Email wajib diisi';

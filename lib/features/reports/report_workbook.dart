@@ -316,7 +316,7 @@ ReportSheetData attendanceSheet({
       'Tanggal',
       'Nama',
       'Username',
-      'ID',
+      'Nomor Induk Karyawan',
       'Divisi',
       'Kehadiran',
       'Clock in',
@@ -346,7 +346,7 @@ ReportSheetData employeeSheet(List<EmployeeAccount> employees) {
     header: const [
       'Nama',
       'Username',
-      'ID',
+      'Nomor Induk Karyawan',
       'Jabatan',
       'Divisi',
       'Status kepegawaian',

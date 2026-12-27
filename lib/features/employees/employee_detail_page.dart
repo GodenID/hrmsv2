@@ -374,7 +374,7 @@ class _EmployeeDetailPageState extends State<EmployeeDetailPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const SectionLabel('Kepegawaian'),
-                  InfoRow(label: 'ID karyawan', value: e.employeeId),
+                  InfoRow(label: 'Nomor Induk Karyawan', value: e.employeeId),
                   InfoRow(label: 'Jabatan', value: e.position),
                   InfoRow(label: 'Divisi', value: e.division.label),
                   InfoRow(

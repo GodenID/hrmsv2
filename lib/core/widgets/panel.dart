@@ -300,9 +300,12 @@ class _FloatingIconState extends State<_FloatingIcon>
 
 /// Snackbar seragam (lebar tetap di layar lebar).
 void showAppSnackBar(BuildContext context, String message) {
+  final wide = MediaQuery.sizeOf(context).width >= 600;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      width: MediaQuery.sizeOf(context).width >= 600 ? 420 : null,
+      // `width` hanya boleh dipakai dengan behavior floating.
+      behavior: wide ? SnackBarBehavior.floating : null,
+      width: wide ? 420 : null,
       content: Text(message),
     ),
   );

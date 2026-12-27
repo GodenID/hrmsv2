@@ -386,7 +386,7 @@ class _ProfileBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SectionLabel('Kepegawaian'),
-              InfoRow(label: 'ID karyawan', value: p.employeeId),
+              InfoRow(label: 'Nomor Induk Karyawan', value: p.employeeId),
               InfoRow(label: 'Jabatan', value: p.position),
               InfoRow(label: 'Divisi', value: p.division.label),
               InfoRow(

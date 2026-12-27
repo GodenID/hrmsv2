@@ -146,6 +146,10 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
     }
   }
 
+  void _editEmployeeIdsBulk() {
+    Navigator.of(context).pushNamed(ShellRoutes.employeeIdBulk);
+  }
+
   void _open(EmployeeAccount e) {
     Navigator.of(context).pushNamed(ShellRoutes.employeeDetail, arguments: e);
   }
@@ -238,7 +242,7 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
           controller: _searchController,
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            hintText: 'Cari nama, username, ID, atau divisi',
+            hintText: 'Cari nama, username, nomor induk, atau divisi',
             prefixIcon: const Icon(Icons.search, size: 20),
             suffixIcon: q.isEmpty
                 ? null
@@ -249,6 +253,17 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
                   ),
           ),
         ),
+        if (isSuper) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: _editEmployeeIdsBulk,
+              icon: const Icon(Icons.badge_outlined, size: 18),
+              label: const Text('Edit Nomor Induk Karyawan'),
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.md),
         Row(
           children: [

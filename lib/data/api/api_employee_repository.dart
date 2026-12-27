@@ -280,6 +280,27 @@ class ApiEmployeeRepository implements EmployeeRepository {
   }
 
   @override
+  Future<int> bulkUpdateEmployeeIds(
+    AuthUser actor, {
+    required Map<String, String> items,
+  }) async {
+    final res = await _client.patch(
+      Uri.parse('$_base/employees/bulk'),
+      headers: await _h(),
+      body: jsonEncode({
+        'items': [
+          for (final item in items.entries)
+            {'username': item.key, 'employeeId': item.value},
+        ],
+      }),
+    );
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    _ping();
+    return (m['updated'] as num?)?.toInt() ?? 0;
+  }
+
+  @override
   Future<EmployeeAccount> setActive(
     AuthUser actor, {
     required String username,

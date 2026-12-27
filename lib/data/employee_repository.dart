@@ -64,6 +64,14 @@ abstract class EmployeeRepository {
     required EmployeeDraft draft,
   });
 
+  /// Mengubah Nomor Induk Karyawan banyak karyawan sekaligus.
+  /// Hanya Super Admin. Kunci map = username, nilai = nomor induk baru.
+  /// Mengembalikan jumlah karyawan yang nomor induknya berubah.
+  Future<int> bulkUpdateEmployeeIds(
+    AuthUser actor, {
+    required Map<String, String> items,
+  });
+
   Future<EmployeeAccount> setActive(
     AuthUser actor, {
     required String username,
@@ -232,6 +240,33 @@ class EmployeeCredential {
   final String temporaryPassword;
 }
 
+/// Satu baris tempelan edit massal Nomor Induk Karyawan.
+class EmployeeIdBulkEntry {
+  const EmployeeIdBulkEntry({
+    required this.line,
+    required this.username,
+    required this.employeeId,
+  });
+
+  /// Nomor baris di teks yang ditempel (mulai 1).
+  final int line;
+  final String username;
+  final String employeeId;
+}
+
+/// Hasil parse tempelan edit massal Nomor Induk Karyawan.
+class EmployeeIdBulkParseResult {
+  const EmployeeIdBulkParseResult({
+    required this.entries,
+    required this.errors,
+  });
+
+  final List<EmployeeIdBulkEntry> entries;
+  final List<String> errors;
+
+  bool get isValid => entries.isNotEmpty && errors.isEmpty;
+}
+
 /// Aturan validasi yang sama dipakai di formulir; server menegakkan ulang.
 abstract final class EmployeeRules {
   static final RegExp username = RegExp(r'^[a-z][a-z0-9._]{2,29}$');
@@ -265,11 +300,86 @@ abstract final class EmployeeRules {
     return null;
   }
 
+  /// Panjang maksimal Nomor Induk Karyawan (sama dengan kolom employee_id).
+  static const int maxEmployeeIdLength = 16;
+
+  /// Nomor Induk Karyawan: wajib, maks 16 karakter, format bebas.
   static String? validateEmployeeId(String? value) {
     final v = value?.trim() ?? '';
-    if (v.isEmpty) return 'ID karyawan wajib diisi';
-    if (v.length > 20) return 'Maksimal 20 karakter';
+    if (v.isEmpty) return 'Nomor Induk Karyawan wajib diisi';
+    if (v.length > maxEmployeeIdLength) {
+      return 'Nomor Induk Karyawan maksimal $maxEmployeeIdLength karakter';
+    }
     return null;
+  }
+
+  /// Parse tempelan edit massal: satu baris `username, nomor induk`.
+  /// Pemisah koma, titik koma, Tab, atau pipa; baris kosong diabaikan.
+  static EmployeeIdBulkParseResult parseEmployeeIdBulk(String raw) {
+    final entries = <EmployeeIdBulkEntry>[];
+    final errors = <String>[];
+    final usernames = <String, int>{};
+    final ids = <String, int>{};
+    final sep = RegExp(r'[,;\t|]');
+    final lines = raw.split(RegExp(r'\r?\n'));
+    for (var i = 0; i < lines.length; i++) {
+      final lineNo = i + 1;
+      final line = lines[i].trim();
+      if (line.isEmpty) continue;
+      final parts = line.split(sep);
+      if (parts.length != 2) {
+        errors.add('Baris $lineNo: format harus "username, nomor induk".');
+        continue;
+      }
+      final username = parts[0]
+          .trim()
+          .replaceFirst(RegExp(r'^@'), '')
+          .toLowerCase();
+      final employeeId = parts[1].trim();
+      final uErr = validateUsername(username);
+      if (uErr != null) {
+        errors.add('Baris $lineNo: $uErr.');
+        continue;
+      }
+      final idErr = validateEmployeeId(employeeId);
+      if (idErr != null) {
+        errors.add('Baris $lineNo: $idErr.');
+        continue;
+      }
+      final prevUser = usernames[username];
+      if (prevUser != null) {
+        errors.add(
+          'Baris $lineNo: username "$username" sudah ada di baris $prevUser.',
+        );
+        continue;
+      }
+      final prevId = ids[employeeId];
+      if (prevId != null) {
+        errors.add(
+          'Baris $lineNo: Nomor Induk Karyawan "$employeeId" duplikat '
+          'dengan baris $prevId.',
+        );
+        continue;
+      }
+      usernames[username] = lineNo;
+      ids[employeeId] = lineNo;
+      entries.add(
+        EmployeeIdBulkEntry(
+          line: lineNo,
+          username: username,
+          employeeId: employeeId,
+        ),
+      );
+    }
+    if (entries.isEmpty && errors.isEmpty) {
+      errors.add(
+        'Belum ada baris. Tempel daftar "username, nomor induk" dulu.',
+      );
+    }
+    return EmployeeIdBulkParseResult(
+      entries: List.unmodifiable(entries),
+      errors: List.unmodifiable(errors),
+    );
   }
 
   static String? validateRequired(String? value, String label) {

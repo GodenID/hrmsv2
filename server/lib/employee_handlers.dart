@@ -117,7 +117,7 @@ String? validateDraft(Map<String, dynamic> b) {
   String s(String k) => ((b[k] ?? '') as Object).toString();
   return validateFullName(s('fullName')) ??
       validateNik(s('nik')) ??
-      (s('employeeId').trim().isEmpty ? 'ID karyawan wajib diisi' : null) ??
+      validateEmployeeId(s('employeeId')) ??
       (s('position').trim().length < 2 ? 'Jabatan wajib diisi' : null) ??
       (s('division').trim().isEmpty ? 'Divisi wajib diisi' : null) ??
       (!employmentStatuses.contains(s('employmentStatus')) ? 'Status kepegawaian tidak dikenal.' : null) ??
@@ -272,6 +272,13 @@ Router employeeRouter(Db db, Config cfg) {
           throw const _Http(409, 'Username sudah dipakai (termasuk akun nonaktif). Pilih yang lain.');
         }
         String s(String k) => ((b[k] ?? '') as Object).toString();
+        final eidTaken = await tx.execute(
+          Sql.named('SELECT 1 FROM users WHERE employee_id=@e'),
+          parameters: {'e': s('employeeId').trim()},
+        );
+        if (eidTaken.isNotEmpty) {
+          throw _Http(409, 'Nomor Induk Karyawan "${s('employeeId').trim()}" sudah dipakai karyawan lain.');
+        }
         await requireMaster(
           tx,
           division: s('division'),
@@ -558,6 +565,93 @@ Router employeeRouter(Db db, Config cfg) {
     }
   });
 
+  // Ubah Nomor Induk Karyawan (employee_id) banyak karyawan sekaligus.
+  // Body: { items: [{ username, employeeId }] }. Hanya Super Admin.
+  r.patch('/employees/bulk', (Request req) async {
+    try {
+      await requireSuperAdmin(req);
+      final b = await readJson(req);
+      final updates = <String, String>{
+        for (final item in parseEmployeeIdUpdates(b['items']))
+          item.username: item.employeeId,
+      };
+      final updated = await db.pool.runTx((tx) async {
+        final rows = await tx.execute(
+          Sql.named('SELECT username, employee_id FROM users'),
+        );
+        final current = <String, Map<String, dynamic>>{};
+        for (final row in rows) {
+          final m = row.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+          current[(m['username'] as Object).toString().toLowerCase()] = m;
+        }
+        final missing = [
+          for (final u in updates.keys)
+            if (!current.containsKey(u)) u,
+        ];
+        if (missing.isNotEmpty) {
+          throw _Http(422, 'Karyawan tidak ditemukan: ${missing.join(', ')}.');
+        }
+        final finalIds = <String, String>{
+          for (final e in current.entries)
+            e.key: (e.value['employee_id'] ?? '').toString(),
+        };
+        finalIds.addAll(updates);
+        final owners = <String, String>{};
+        for (final e in finalIds.entries) {
+          final prev = owners[e.value];
+          if (prev != null) {
+            throw _Http(
+              409,
+              'Nomor Induk Karyawan "${e.value}" dipakai lebih dari satu '
+              'karyawan ($prev, ${e.key}).',
+            );
+          }
+          owners[e.value] = e.key;
+        }
+        final changed = [
+          for (final e in updates.entries)
+            if ((current[e.key]!['employee_id'] ?? '').toString() != e.value) e,
+        ];
+        if (changed.isEmpty) return 0;
+        // Dua tahap: parkir sementara baris yang berubah supaya UNIQUE
+        // tidak bentrok saat nomor ditukar antar karyawan.
+        final taken = <String>{
+          for (final e in current.values) (e['employee_id'] ?? '').toString(),
+          ...updates.values,
+        };
+        final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+        var seq = 0;
+        for (final e in changed) {
+          String tmp;
+          do {
+            seq++;
+            final candidate = '~$stamp${seq.toRadixString(36)}';
+            tmp = candidate.length > 16 ? candidate.substring(0, 16) : candidate;
+          } while (taken.contains(tmp));
+          taken.add(tmp);
+          await tx.execute(
+            Sql.named('UPDATE users SET employee_id=@t WHERE username=@u'),
+            parameters: {'t': tmp, 'u': current[e.key]!['username']},
+          );
+        }
+        for (final e in changed) {
+          await tx.execute(
+            Sql.named(
+              'UPDATE users SET employee_id=@e, updated_at=now() WHERE username=@u',
+            ),
+            parameters: {'e': e.value, 'u': current[e.key]!['username']},
+          );
+        }
+        return changed.length;
+      });
+      return json({'updated': updated});
+    } on EmployeeIdBulkException catch (e) {
+      return json({'message': e.message}, status: e.status);
+    } on _Http catch (h) {
+      return json({'message': h.message}, status: h.status);
+    }
+  });
+
   r.put('/employees/<username>', (Request req, String username) async {
     try {
       final actor = await requireSuperAdmin(req);
@@ -581,6 +675,13 @@ Router employeeRouter(Db db, Config cfg) {
         }
         if ((old['username'] as String) == actor['username'] && role != old['role']) {
           throw const _Http(403, 'Anda tidak dapat mengganti role akun Anda sendiri.');
+        }
+        final eidTaken = await tx.execute(
+          Sql.named('SELECT 1 FROM users WHERE employee_id=@e AND username<>@u'),
+          parameters: {'e': s('employeeId').trim(), 'u': old['username']},
+        );
+        if (eidTaken.isNotEmpty) {
+          throw _Http(409, 'Nomor Induk Karyawan "${s('employeeId').trim()}" sudah dipakai karyawan lain.');
         }
         await requireMaster(
           tx,

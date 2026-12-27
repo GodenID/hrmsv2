@@ -396,11 +396,11 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
               const SizedBox(height: AppSpacing.xl),
               _SectionTitle('Kepegawaian'),
               LabeledField(
-                label: 'ID karyawan',
+                label: 'Nomor Induk Karyawan',
                 child: TextFormField(
                   controller: _employeeId,
                   enabled: enabled,
-                  maxLength: 20,
+                  maxLength: EmployeeRules.maxEmployeeIdLength,
                   textCapitalization: TextCapitalization.characters,
                   textInputAction: TextInputAction.next,
                   validator: EmployeeRules.validateEmployeeId,

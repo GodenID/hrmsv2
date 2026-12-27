@@ -17,6 +17,7 @@ import '../attendance_locations/location_form_page.dart';
 import '../employees/employee_detail_page.dart';
 import '../employees/employee_bulk_page.dart';
 import '../employees/employee_form_page.dart';
+import '../employees/employee_id_bulk_page.dart';
 import '../leave/leave_detail_page.dart';
 import '../leave/leave_form_page.dart';
 import '../leave/collective_leave_page.dart';
@@ -59,6 +60,7 @@ abstract final class ShellRoutes {
   static const String employeeDetail = '/karyawan/detail';
   static const String employeeForm = '/karyawan/form';
   static const String employeeBulk = '/karyawan/bulk';
+  static const String employeeIdBulk = '/karyawan/nomor-induk';
   static const String notifications = '/notifikasi';
   static const String locationForm = '/lokasi-absen/form';
   static const String warningDetail = '/peringatan/detail';
@@ -134,6 +136,9 @@ abstract final class ShellRoutes {
       case employeeBulk:
         // Pop dengan jumlah akun yang dibuat (int) bila berhasil.
         return page<int>((_) => const EmployeeBulkPage());
+      case employeeIdBulk:
+        // Edit massal Nomor Induk Karyawan (Super Admin).
+        return page<void>((_) => const EmployeeIdBulkPage());
       case notifications:
         return page<void>((_) => const NotificationsPage());
       case locationForm:
