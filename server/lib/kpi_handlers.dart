@@ -878,7 +878,7 @@ Router kpiRouter(Db db, Config cfg) {
         }
         final isOwner = (u['username'] ?? '') == owner;
         final isAdmin = _isSuperAdmin(u);
-        if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+        if (!isOwner && !isAdmin) throw const _Http(403, 'Hanya pemilik KPI atau Super Admin yang dapat mengisi/mengubah KPI ini.');
         if (!isAdmin) {
           final todayWib = dateOnly(nowWib());
           if (!dateOnly(date).isAtSameMomentAs(todayWib)) {
@@ -970,26 +970,26 @@ Router kpiRouter(Db db, Config cfg) {
         final isAdmin = _isSuperAdmin(u);
 
         if (kind == 'percent_admin') {
-          if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa mengisi indikator ini.');
+          if (!isAdmin) throw const _Http(403, 'Hanya Super Admin yang dapat mengisi indikator ini.');
           if (percentValue == null || percentValue < 0 || percentValue > 100) throw const _Http(400, 'Persentase harus 0-100.');
           await tx.execute(Sql.named('DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date'), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
         } else if (kind == 'monthly_target') {
           if (isTargetSet) {
-            if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa set target bulanan.');
+            if (!isAdmin) throw const _Http(403, 'Hanya Super Admin yang dapat mengatur target bulanan.');
             if (targetValue == null || targetValue <= 0) throw const _Http(400, 'Target bulanan wajib diisi.');
             await tx.execute(Sql.named("DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date AND note='__target__'"), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
           } else {
-            if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+            if (!isOwner && !isAdmin) throw const _Http(403, 'Hanya pemilik KPI atau Super Admin yang dapat mengisi/mengubah KPI ini.');
             if (actualValue == null || actualValue < 0) throw const _Http(400, 'Realisasi/progress wajib diisi.');
           }
         } else if (kind == 'daily_task') {
-          if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+          if (!isOwner && !isAdmin) throw const _Http(403, 'Hanya pemilik KPI atau Super Admin yang dapat mengisi/mengubah KPI ini.');
           if (entryDate == null) throw const _Http(400, 'Tanggal wajib diisi.');
         } else {
-          if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+          if (!isOwner && !isAdmin) throw const _Http(403, 'Hanya pemilik KPI atau Super Admin yang dapat mengisi/mengubah KPI ini.');
           if (isTargetSet && (kind == 'project' || kind == 'client')) {
             // Target bulanan untuk indikator Closing Penjualan / Client baru.
-            if (!isAdmin) throw const _Http(403, 'Hanya admin yang bisa set target bulanan.');
+            if (!isAdmin) throw const _Http(403, 'Hanya Super Admin yang dapat mengatur target bulanan.');
             if (targetValue == null || targetValue <= 0) throw const _Http(400, 'Target bulanan wajib diisi.');
             await tx.execute(Sql.named("DELETE FROM kpi_entries WHERE assignment_id=@id::uuid AND period_month=@m::date AND note='__target__'"), parameters: {'id': assignmentId, 'm': month.toIso8601String().substring(0, 10)});
           } else if (kind == 'project') {

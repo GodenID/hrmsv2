@@ -470,6 +470,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final viewingSelf = _selectedEmployee == null ||
         _selectedEmployee!.username == currentUser.username;
     final canEditSelected = isAdmin || viewingSelf;
+    final reviewOnly = _canViewTeam && !isAdmin && !viewingSelf;
     // Karyawan (non-admin): hanya bisa mengisi tugas harian pada hari itu
     // di bulan berjalan; hari/bulan yang terlewat terkunci.
     final canFillDate = isAdmin
@@ -477,7 +478,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
         : (isCurrentMonth && WorkCalendar.isSameDay(_selectedDate, today));
     final canEditMonth = isAdmin || isCurrentMonth;
     final lockMessage = !canEditSelected
-        ? 'Hanya karyawan sendiri atau admin yang bisa mengisi'
+        ? 'Hanya pemilik KPI atau Super Admin yang dapat mengisi/mengubah'
         : (isAdmin
             ? 'Belum bisa mengisi KPI untuk tanggal mendatang'
             : (isCurrentMonth
@@ -500,6 +501,13 @@ class _JobDeskPageState extends State<JobDeskPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildHero(context, isAdmin),
+        if (reviewOnly) ...[
+          const SizedBox(height: 12),
+          _buildReviewBanner(
+            context,
+            _selectedEmployee?.fullName ?? 'karyawan',
+          ),
+        ],
         if (assignments.isNotEmpty) ...[
           const SizedBox(height: 16),
           _SummaryTiles(assignments: assignments, period: period),
@@ -529,6 +537,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             canEdit: canFillDate && canEditSelected,
             lockMessage: lockMessage,
             canEditMonth: canEditMonth,
+            reviewOnly: reviewOnly,
           )
         else if (tab == 1)
           _buildAssignmentSection(
@@ -547,6 +556,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             icon: Icons.insights_outlined,
             period: period,
             canEditMonth: canEditMonth,
+            reviewOnly: reviewOnly,
           )
         else
           _buildAssignmentSection(
@@ -565,6 +575,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             icon: Icons.sticky_note_2_outlined,
             period: period,
             canEditMonth: canEditMonth,
+            reviewOnly: reviewOnly,
           ),
       ],
     );
@@ -580,6 +591,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     required bool canEdit,
     required String lockMessage,
     required bool canEditMonth,
+    required bool reviewOnly,
   }) {
     final groups = _groupAssignments(items);
     final showGroupHeader =
@@ -644,6 +656,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             canEdit: canEdit,
             lockMessage: lockMessage,
             isToday: WorkCalendar.isSameDay(_selectedDate, today),
+            reviewOnly: reviewOnly,
             onPickDate: isAdmin ? _pickDailyDate : null,
             onBackToToday: _goToTodayDate,
             onSaved: () => _load(keepData: true),
@@ -701,6 +714,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     required IconData icon,
     required KpiPeriod period,
     required bool canEditMonth,
+    required bool reviewOnly,
   }) {
     final groups = _groupAssignments(assignments);
     final showGroupHeader =
@@ -759,6 +773,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                         today: today,
                         isAdmin: isAdmin,
                         canEditMonth: canEditMonth,
+                        reviewOnly: reviewOnly,
                         showHistory: false,
                         onPickDate: isAdmin ? _pickDailyDate : null,
                         onSaved: () => _load(keepData: true),
@@ -850,6 +865,41 @@ class _JobDeskPageState extends State<JobDeskPage> {
         icon: icon,
         title: title,
         message: message,
+      ),
+    );
+  }
+
+  Widget _buildReviewBanner(BuildContext context, String name) {
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: context.accentSubtle,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: context.accentText.withValues(alpha: 0.25),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.visibility_outlined,
+            size: 18,
+            color: context.accentText,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Mode review · Anda hanya dapat melihat KPI $name. '
+              'Hanya pemilik KPI atau Super Admin yang dapat mengisi/mengubah.',
+              style: textTheme.bodySmall?.copyWith(
+                color: context.ink,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1240,6 +1290,7 @@ class _DailyFormCard extends StatefulWidget {
     required this.canEdit,
     required this.lockMessage,
     required this.isToday,
+    this.reviewOnly = false,
     required this.onPickDate,
     required this.onBackToToday,
     required this.onSaved,
@@ -1250,6 +1301,9 @@ class _DailyFormCard extends StatefulWidget {
   final bool canEdit;
   final String lockMessage;
   final bool isToday;
+
+  /// Mode review (Manager/BOD melihat KPI karyawan lain): hanya baca.
+  final bool reviewOnly;
   final VoidCallback? onPickDate;
   final VoidCallback onBackToToday;
   final Future<void> Function() onSaved;
@@ -1394,16 +1448,93 @@ class _DailyFormCardState extends State<_DailyFormCard> {
   Widget _buildRow(BuildContext context, KpiAssignment a) {
     final style = kpiKindStyle(context, a.kind);
     final textTheme = Theme.of(context).textTheme;
-    final ctrl = _controllers[a.id]!;
     final target = _targetFor(a);
     final hasTarget = target > 0;
+    final entity = a.entityName ?? '';
+
+    if (widget.reviewOnly) {
+      final saved = kpiEntryForDate(a, widget.date);
+      final actual = saved?.actualValue;
+      final done = saved?.isDone ?? false;
+      final reached = hasTarget && actual != null && actual >= target;
+      final String statusText;
+      if (saved == null) {
+        statusText = hasTarget
+            ? 'Target ${formatNumber(target)} · belum ada input'
+            : 'Belum ada input';
+      } else if (hasTarget) {
+        statusText =
+            'Target ${formatNumber(target)} · Realisasi ${actual == null ? '-' : formatNumber(actual)}';
+      } else {
+        statusText = done ? 'Selesai' : 'Belum selesai';
+      }
+      final ok = hasTarget ? reached : done;
+      return Container(
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: context.surfaceMuted,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: context.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: context.border),
+              ),
+              child: Icon(style.icon, size: 17, color: context.inkSecondary),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entity.isEmpty ? a.title : '${a.title} · $entity',
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    statusText,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: saved != null && ok
+                          ? context.success
+                          : context.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (saved != null) ...[
+              const SizedBox(width: 8),
+              Icon(
+                ok
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                size: 18,
+                color: ok ? context.success : context.inkTertiary,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final ctrl = _controllers[a.id]!;
     final actual = hasTarget
         ? double.tryParse(
             ctrl.text.replaceAll('.', '').replaceAll(',', '.').trim(),
           )
         : null;
     final achieved = hasTarget && actual != null && actual >= target;
-    final entity = a.entityName ?? '';
 
     return Container(
       margin: const EdgeInsets.only(top: 8),
@@ -1564,7 +1695,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
                 child: const Text('Kembali ke hari ini'),
               ),
             ),
-          if (!widget.canEdit)
+          if (!widget.canEdit && !widget.reviewOnly)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
@@ -1574,25 +1705,27 @@ class _DailyFormCardState extends State<_DailyFormCard> {
             ),
           const SizedBox(height: 4),
           for (final a in widget.items) _buildRow(context, a),
-          if (_error != null) ...[
+          if (!widget.reviewOnly && _error != null) ...[
             const SizedBox(height: 12),
             FormErrorBanner(message: _error!),
           ],
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: (_saving || !widget.canEdit) ? null : _save,
-            icon: _saving
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.save_outlined, size: 18),
-            label: Text(_saving ? 'Menyimpan…' : 'Simpan OKR hari ini'),
-          ),
+          if (!widget.reviewOnly) ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: (_saving || !widget.canEdit) ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.save_outlined, size: 18),
+              label: Text(_saving ? 'Menyimpan…' : 'Simpan OKR hari ini'),
+            ),
+          ],
         ],
       ),
     );
@@ -2292,11 +2425,13 @@ class _AssignmentCard extends StatelessWidget {
                       ),
                     )
                   : Text(
-                      assignment.kind == 'percent_admin'
-                          ? 'Indikator ini diisi oleh admin / manajemen'
-                          : (!canEditMonth
-                              ? 'Bulan yang sudah lewat tidak bisa diisi lagi'
-                              : 'Indikator ini diisi oleh admin / manajemen'),
+                      (!isAdmin && !isOwner)
+                          ? 'Mode review — hanya dapat dilihat'
+                          : (assignment.kind == 'percent_admin'
+                              ? 'Indikator ini diisi oleh admin / manajemen'
+                              : (!canEditMonth
+                                  ? 'Bulan yang sudah lewat tidak bisa diisi lagi'
+                                  : 'Indikator ini diisi oleh admin / manajemen')),
                       style: textTheme.bodySmall,
                     ),
             ),
@@ -2854,6 +2989,7 @@ class _DailyNotesCard extends StatefulWidget {
     required this.isAdmin,
     required this.canEditMonth,
     required this.canEdit,
+    this.reviewOnly = false,
     this.showHistory = true,
     required this.onPickDate,
     required this.onSaved,
@@ -2868,6 +3004,9 @@ class _DailyNotesCard extends StatefulWidget {
   final bool isAdmin;
   final bool canEditMonth;
   final bool canEdit;
+
+  /// Mode review (Manager/BOD melihat KPI karyawan lain): hanya baca.
+  final bool reviewOnly;
 
   /// Tampilkan daftar "Riwayat aktivitas" di bawah form.
   final bool showHistory;
@@ -3154,16 +3293,24 @@ class _DailyNotesCardState extends State<_DailyNotesCard> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                if (!widget.canEdit)
+                if (!widget.canEdit) ...[
                   Text(
-                    widget.isAdmin
-                        ? 'Belum bisa mengisi untuk tanggal mendatang'
-                        : (widget.canEditMonth
-                            ? 'Aktivitas lainnya hanya bisa diisi hari ini'
-                            : 'Bulan yang sudah lewat tidak bisa diisi lagi'),
-                    style: textTheme.bodySmall?.copyWith(color: context.danger),
-                  )
-                else ...[
+                    widget.reviewOnly
+                        ? 'Hanya dapat dilihat (mode review)'
+                        : (widget.isAdmin
+                            ? 'Belum bisa mengisi untuk tanggal mendatang'
+                            : (widget.canEditMonth
+                                ? 'Aktivitas lainnya hanya bisa diisi hari ini'
+                                : 'Bulan yang sudah lewat tidak bisa diisi lagi')),
+                    style: textTheme.bodySmall?.copyWith(
+                      color: widget.reviewOnly
+                          ? context.inkSecondary
+                          : context.danger,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ..._readOnlyEntries(context),
+                ] else ...[
                   for (var i = 0; i < _controllers.length; i++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -3261,6 +3408,42 @@ class _DailyNotesCardState extends State<_DailyNotesCard> {
         ],
       ),
     );
+  }
+
+  List<Widget> _readOnlyEntries(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final entries = kpiEntriesOnDate(widget.assignment, widget.date);
+    if (entries.isEmpty) {
+      return [
+        Text(
+          'Belum ada aktivitas pada tanggal ini',
+          style: textTheme.bodySmall,
+        ),
+      ];
+    }
+    return [
+      for (var i = 0; i < entries.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 22,
+                child: Text(
+                  '${i + 1}.',
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(entries[i].note, style: textTheme.bodyMedium),
+              ),
+            ],
+          ),
+        ),
+    ];
   }
 
   Widget _historyGroup(
