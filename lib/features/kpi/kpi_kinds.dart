@@ -35,7 +35,7 @@ String kpiKindLabel(String kind) {
     case 'client':
       return 'Client / area baru';
     case 'daily_task':
-      return 'Tugas harian';
+      return 'OKR';
     case 'monthly_target':
       return 'Target bulanan (Rp)';
     case 'percent_admin':
@@ -71,13 +71,13 @@ KpiKindStyle kpiKindStyle(BuildContext context, String kind) {
       );
     case 'daily_task':
       return const KpiKindStyle(
-        label: 'Tugas harian',
+        label: 'OKR',
         description:
             'Output harian berupa jumlah — diisi tiap hari, otomatis '
             'dijumlah jadi total bulanan. Cocok untuk Finance, Admin, '
             'Produksi, dan divisi lain.',
         icon: Icons.checklist_rounded,
-        addLabel: 'Tambah tugas harian',
+        addLabel: 'Tambah OKR',
         badge: 'HARIAN',
         badgeTone: ChipTone.accent,
         example: 'Mis. Buat invoice 13/hari, follow up 5/hari.',

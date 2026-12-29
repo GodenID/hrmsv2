@@ -277,7 +277,7 @@ class _KpiOverviewPageState extends State<KpiOverviewPage> {
               _overviewTile(context, 'Karyawan aktif', '${_items.length}'),
               _overviewTile(context, 'Skor KPI', avgScore == null ? '—' : formatPercent(avgScore)),
               if (withDaily > 0)
-                _overviewTile(context, 'Isi tugas hari ini', '$filledToday/$withDaily'),
+                _overviewTile(context, 'Isi OKR hari ini', '$filledToday/$withDaily'),
               if (closingTotal > 0)
                 _overviewTile(context, 'Total closing', formatRupiah(closingTotal)),
             ];
@@ -569,7 +569,7 @@ class _OverviewEmployeeCard extends StatelessWidget {
             : 'Client baru $clientActual',
       if (percent != null) 'Keuntungan ${formatPercent(percent)}',
       if (dailyAssignments.isNotEmpty)
-        'Tugas harian $dailyFilled/${dailyAssignments.length} hari ini',
+        'OKR $dailyFilled/${dailyAssignments.length} hari ini',
       if (noteAssignments.isNotEmpty)
         noteToday > 0
             ? 'Aktivitas hari ini $noteToday: $notePreview'
@@ -734,8 +734,8 @@ class _OverviewEmployeeCard extends StatelessWidget {
                       Expanded(
                         child: Text(
                           dailyFilled == dailyAssignments.length
-                              ? 'Tugas hari ini sudah diisi'
-                              : 'Belum lengkap isi tugas hari ini',
+                              ? 'OKR hari ini sudah diisi'
+                              : 'Belum lengkap isi OKR hari ini',
                           style: textTheme.bodySmall?.copyWith(
                             color: dailyFilled == dailyAssignments.length
                                 ? context.success

@@ -49,7 +49,7 @@ class KpiComingSoonCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Tugas Harian & KPI',
+                        'OKR & KPI',
                         style: textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -58,7 +58,7 @@ class KpiComingSoonCard extends StatelessWidget {
                       Text(
                         isSuperAdmin
                             ? 'Tetapkan indikator dan pantau KPI tim per bulan'
-                            : 'Isi tugas harian dan lihat KPI bulanan Anda',
+                            : 'Isi OKR dan lihat KPI Anda',
                         style: textTheme.bodySmall,
                       ),
                     ],

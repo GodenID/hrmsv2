@@ -1010,7 +1010,7 @@ Router kpiRouter(Db db, Config cfg) {
           final thisMonth = DateTime(todayWib.year, todayWib.month, 1);
           if (kind == 'daily_task') {
             if (entryDate == null || !dateOnly(entryDate).isAtSameMomentAs(todayWib)) {
-              throw const _Http(400, 'Tugas harian hanya bisa diisi pada hari itu dan tidak bisa ditambah setelah lewat.');
+              throw const _Http(400, 'OKR hanya bisa diisi pada hari itu dan tidak bisa ditambah setelah lewat.');
             }
           } else if (month != thisMonth) {
             throw const _Http(400, 'KPI hanya bisa diisi untuk bulan berjalan.');

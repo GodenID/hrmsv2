@@ -655,7 +655,7 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
     final textTheme = Theme.of(context).textTheme;
     final extra = switch (kind) {
       'daily_task' =>
-        'Diisi tiap hari lewat form "Tugas hari ini". Total bulanan dihitung '
+        'Diisi tiap hari lewat form "OKR hari ini". Total bulanan dihitung '
             'otomatis dari realisasi harian; target bulanan = target/hari × '
             'hari kerja.',
       'monthly_target' =>
@@ -1260,7 +1260,7 @@ class _EntryDialogState extends State<_EntryDialog> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Untuk hari ini, ${DateFormatId.longDate(_date)}. Tugas harian yang terlewat tidak bisa ditambah lagi.',
+                  'Untuk hari ini, ${DateFormatId.longDate(_date)}. OKR yang terlewat tidak bisa ditambah lagi.',
                   style: textTheme.bodySmall,
                 ),
               ),

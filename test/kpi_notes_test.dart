@@ -133,6 +133,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // Hanya ada indikator catatan → tab Aktivitas Lainnya otomatis terpilih.
+    expect(find.text('OKR (0)'), findsOneWidget);
+    expect(find.text('KPI (0)'), findsOneWidget);
     expect(find.textContaining('Aktivitas Lainnya (1)'), findsOneWidget);
 
     // Sub-tab "Hari Ini": hanya form hari ini; entri kemarin tidak tampil.

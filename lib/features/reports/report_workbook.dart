@@ -862,7 +862,7 @@ ReportSheetData kpiDetailSheet(
         } else if (a.kind == 'percent_admin') {
           uraian = 'Persentase keuntungan';
         } else if (a.kind == 'daily_task') {
-          uraian = e.note.isEmpty ? 'Tugas harian' : e.note;
+          uraian = e.note.isEmpty ? 'OKR' : e.note;
         } else {
           uraian = e.note;
         }

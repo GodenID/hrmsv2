@@ -435,7 +435,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final isAdmin = _isSuperAdmin;
     final data = _data;
     return PageScaffold(
-      title: 'Tugas Harian & KPI',
+      title: 'OKR & KPI',
       busy: _refreshing,
       onRefresh: () => _load(keepData: true),
       child: _loading
@@ -481,7 +481,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
         : (isAdmin
             ? 'Belum bisa mengisi KPI untuk tanggal mendatang'
             : (isCurrentMonth
-                ? 'Tugas harian hanya bisa diisi pada hari itu, tidak bisa ditambah setelah lewat'
+                ? 'OKR hanya bisa diisi pada hari itu, tidak bisa ditambah setelah lewat'
                 : 'Bulan yang sudah lewat tidak bisa diisi lagi'));
     final holidayNames = <DateTime, String>{
       for (final h in _holidays) WorkCalendar.dateOnly(h.date): h.name,
@@ -507,8 +507,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
         const SizedBox(height: 20),
         SegmentToggle(
           options: [
-            'Tugas Harian (${items.length})',
-            'KPI Bulanan (${monthlyItems.length})',
+            'OKR (${items.length})',
+            'KPI (${monthlyItems.length})',
             'Aktivitas Lainnya (${noteItems.length})',
           ],
           selectedIndex: tab,
@@ -534,16 +534,16 @@ class _JobDeskPageState extends State<JobDeskPage> {
           _buildAssignmentSection(
             context,
             isAdmin,
-            title: 'KPI Bulanan',
+            title: 'KPI',
             subtitle: isAdmin
                 ? 'Closing penjualan, client/area baru, persentase, target bulanan'
                 : 'Isi saat ada closing / client baru; tercatat otomatis per bulan',
             assignments: monthlyItems,
             initialKind: 'project',
-            emptyTitle: 'Belum ada KPI bulanan',
+            emptyTitle: 'Belum ada KPI',
             emptyMessage: isAdmin
-                ? 'Tambahkan indikator KPI bulanan untuk karyawan yang dipilih'
-                : 'Admin belum menetapkan KPI bulanan',
+                ? 'Tambahkan indikator KPI untuk karyawan yang dipilih'
+                : 'Admin belum menetapkan KPI',
             icon: Icons.insights_outlined,
             period: period,
             canEditMonth: canEditMonth,
@@ -591,7 +591,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
         _buildTabHeader(
           context,
           isAdmin,
-          title: 'Tugas Harian',
+          title: 'OKR',
           subtitle: isAdmin
               ? 'Target harian, realisasi, dan kepatuhan'
               : 'Isi realisasi hari ini; hari yang terlewat tidak bisa ditambah',
@@ -603,10 +603,10 @@ class _JobDeskPageState extends State<JobDeskPage> {
         if (items.isEmpty)
           _buildEmptyState(
             context,
-            title: 'Belum ada tugas harian',
+            title: 'Belum ada OKR',
             message: isAdmin
-                ? 'Tambahkan indikator bertipe Tugas Harian untuk karyawan yang dipilih'
-                : 'Admin belum menetapkan tugas harian',
+                ? 'Tambahkan indikator bertipe OKR untuk karyawan yang dipilih'
+                : 'Admin belum menetapkan OKR',
             icon: Icons.checklist_rounded,
           )
         else if (showHistory) ...[
@@ -632,7 +632,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             isAdmin: isAdmin,
             onDeleteEntry: _deleteEntry,
             emptyTitle: 'Belum ada riwayat',
-            emptyMessage: 'Belum ada input tugas harian di bulan ini',
+            emptyMessage: 'Belum ada input OKR di bulan ini',
           ),
         ] else ...[
           _DailyFormCard(
@@ -738,7 +738,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
             emptyTitle: 'Belum ada riwayat',
             emptyMessage: isNote
                 ? 'Belum ada aktivitas lainnya di bulan ini'
-                : 'Belum ada input KPI bulanan di bulan ini',
+                : 'Belum ada input KPI di bulan ini',
           )
         else
           for (final g in groups) ...[
@@ -1164,7 +1164,7 @@ class _SummaryTiles extends StatelessWidget {
         ),
       if (hasDaily)
         _StatTile(
-          label: 'Tugas harian',
+          label: 'OKR',
           value: dailyTarget > 0
               ? '${formatNumber(dailyActual)}/${formatNumber(dailyTarget)}'
               : '$dailyDone/$dailyTotal selesai',
@@ -1378,7 +1378,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Tugas ${DateFormatId.dayMonthYear(widget.date)} tersimpan',
+            'OKR ${DateFormatId.dayMonthYear(widget.date)} tersimpan',
           ),
         ),
       );
@@ -1511,7 +1511,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
                     Row(
                       children: [
                         Text(
-                          'Tugas hari ini',
+                          'OKR hari ini',
                           style: textTheme.titleMedium,
                         ),
                         const SizedBox(width: 8),
@@ -1591,7 +1591,7 @@ class _DailyFormCardState extends State<_DailyFormCard> {
                     ),
                   )
                 : const Icon(Icons.save_outlined, size: 18),
-            label: Text(_saving ? 'Menyimpan…' : 'Simpan tugas hari ini'),
+            label: Text(_saving ? 'Menyimpan…' : 'Simpan OKR hari ini'),
           ),
         ],
       ),
@@ -1829,7 +1829,7 @@ class _ComplianceCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Kepatuhan tugas harian', style: textTheme.titleMedium),
+                    Text('Kepatuhan OKR', style: textTheme.titleMedium),
                     const SizedBox(height: 2),
                     Text(
                       date == null
