@@ -9,6 +9,7 @@ import '../../core/widgets/brand_loading.dart';
 import '../../core/widgets/form_widgets.dart';
 import '../../core/widgets/page_scaffold.dart';
 import '../../core/widgets/panel.dart';
+import '../../core/widgets/segment_toggle.dart';
 import '../../data/auth_repository.dart';
 import '../../data/employee_repository.dart';
 import '../../data/kpi_repository.dart';
@@ -63,6 +64,10 @@ class _JobDeskPageState extends State<JobDeskPage> {
   EmployeeAccount? _selectedEmployee;
   KpiDailyCompliance? _dailyStatus;
   List<KpiHoliday> _holidays = const [];
+
+  /// 0 = Tugas Harian, 1 = KPI Bulanan, 2 = Aktivitas Lainnya.
+  int _tab = 0;
+  bool _tabInitialized = false;
 
   bool get _isSuperAdmin =>
       SessionScope.userOf(context).role == UserRole.superadmin;
@@ -136,9 +141,22 @@ class _JobDeskPageState extends State<JobDeskPage> {
             date: kpiDateParam(DateTime.now()),
           ),
       ]);
+      final loaded = results[0] as KpiMonthData;
+      // Pilih tab pertama yang berisi data saat halaman pertama dibuka
+      // (mis. BD langsung ke KPI Bulanan bila tidak punya Tugas Harian).
+      if (!_tabInitialized) {
+        _tabInitialized = true;
+        final hasDaily = loaded.assignments.any((a) => a.kind == 'daily_task');
+        final hasMonthly = loaded.assignments
+            .any((a) => a.kind != 'daily_task' && a.kind != 'note');
+        final hasNote = loaded.assignments.any((a) => a.kind == 'note');
+        _tab = hasDaily
+            ? 0
+            : (hasMonthly ? 1 : (hasNote ? 2 : 0));
+      }
       if (!mounted) return;
       setState(() {
-        _data = results[0] as KpiMonthData;
+        _data = loaded;
         _holidays = results[1] as List<KpiHoliday>;
         _dailyStatus =
             results.length > 2 ? results[2] as KpiDailyCompliance : null;
@@ -218,11 +236,14 @@ class _JobDeskPageState extends State<JobDeskPage> {
   void _selectEmployeeByUsername(String username) {
     final found = _employees.where((e) => e.username == username).firstOrNull;
     if (found == null) return;
-    setState(() => _selectedEmployee = found);
+    setState(() {
+      _selectedEmployee = found;
+      _tabInitialized = false;
+    });
     _load(keepData: true);
   }
 
-  Future<void> _createAssignment() async {
+  Future<void> _createAssignment(String initialKind) async {
     final target = _selectedEmployee;
     if (target == null) return;
     final user = SessionScope.userOf(context);
@@ -231,6 +252,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
       target: target,
       user: user,
       month: _month,
+      initialKind: initialKind,
     );
     if (created) _load(keepData: true);
   }
@@ -431,9 +453,14 @@ class _JobDeskPageState extends State<JobDeskPage> {
   ) {
     final items = _dailyItems(data);
     final assignments = data?.assignments ?? const <KpiAssignment>[];
-    final groups = _groupAssignments(assignments);
-    final showGroupHeader =
-        groups.length > 1 || groups.any((g) => g.id != '__umum__');
+    final noteItems = [
+      for (final a in assignments)
+        if (a.kind == 'note') a,
+    ];
+    final monthlyItems = [
+      for (final a in assignments)
+        if (a.kind != 'daily_task' && a.kind != 'note') a,
+    ];
     final today = WorkCalendar.dateOnly(DateTime.now());
     final isCurrentMonth = _month == kpiMonthParam(today);
     final currentUser = SessionScope.userOf(context);
@@ -464,20 +491,123 @@ class _JobDeskPageState extends State<JobDeskPage> {
       end: DateTime(monthYear, monthNo + 1, 0),
       holidays: holidayNames.keys.toSet(),
     );
+    final tab = _tab.clamp(0, 2);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildHero(context, isAdmin),
-        if (items.isNotEmpty) ...[
+        if (assignments.isNotEmpty) ...[
           const SizedBox(height: 16),
+          _SummaryTiles(assignments: assignments, period: period),
+        ],
+        const SizedBox(height: 20),
+        SegmentToggle(
+          options: [
+            'Tugas Harian (${items.length})',
+            'KPI Bulanan (${monthlyItems.length})',
+            'Aktivitas Lainnya (${noteItems.length})',
+          ],
+          selectedIndex: tab,
+          onSelect: (i) => setState(() => _tab = i),
+        ),
+        const SizedBox(height: 16),
+        if (tab == 0)
+          _buildDailyTab(
+            context,
+            isAdmin,
+            data,
+            items,
+            period,
+            today: today,
+            canEdit: canFillDate && canEditSelected,
+            lockMessage: lockMessage,
+            canEditMonth: canEditMonth,
+          )
+        else if (tab == 1)
+          _buildAssignmentSection(
+            context,
+            isAdmin,
+            title: 'KPI Bulanan',
+            subtitle: isAdmin
+                ? 'Closing penjualan, client/area baru, persentase, target bulanan'
+                : 'Isi saat ada closing / client baru; tercatat otomatis per bulan',
+            assignments: monthlyItems,
+            initialKind: 'project',
+            emptyTitle: 'Belum ada KPI bulanan',
+            emptyMessage: isAdmin
+                ? 'Tambahkan indikator KPI bulanan untuk karyawan yang dipilih'
+                : 'Admin belum menetapkan KPI bulanan',
+            icon: Icons.insights_outlined,
+            period: period,
+            canEditMonth: canEditMonth,
+          )
+        else
+          _buildAssignmentSection(
+            context,
+            isAdmin,
+            title: 'Aktivitas Lainnya (di luar jobdesk)',
+            subtitle: isAdmin
+                ? 'Catatan bebas aktivitas di luar jobdesk'
+                : 'Catatan kegiatan bebas; tercatat otomatis per bulan',
+            assignments: noteItems,
+            initialKind: 'note',
+            emptyTitle: 'Belum ada aktivitas lainnya',
+            emptyMessage: isAdmin
+                ? 'Tambahkan indikator bertipe Catatan bebas untuk mencatat aktivitas di luar jobdesk'
+                : 'Belum ada catatan aktivitas di luar jobdesk',
+            icon: Icons.sticky_note_2_outlined,
+            period: period,
+            canEditMonth: canEditMonth,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDailyTab(
+    BuildContext context,
+    bool isAdmin,
+    KpiMonthData? data,
+    List<KpiAssignment> items,
+    KpiPeriod period, {
+    required DateTime today,
+    required bool canEdit,
+    required String lockMessage,
+    required bool canEditMonth,
+  }) {
+    final groups = _groupAssignments(items);
+    final showGroupHeader =
+        groups.length > 1 || groups.any((g) => g.id != '__umum__');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildTabHeader(
+          context,
+          isAdmin,
+          title: 'Tugas Harian',
+          subtitle: isAdmin
+              ? 'Target harian, realisasi, dan kepatuhan'
+              : 'Isi realisasi hari ini; hari yang terlewat tidak bisa ditambah',
+          initialKind: 'daily_task',
+        ),
+        const SizedBox(height: 12),
+        if (items.isEmpty)
+          _buildEmptyState(
+            context,
+            title: 'Belum ada tugas harian',
+            message: isAdmin
+                ? 'Tambahkan indikator bertipe Tugas Harian untuk karyawan yang dipilih'
+                : 'Admin belum menetapkan tugas harian',
+            icon: Icons.checklist_rounded,
+          )
+        else ...[
           _DailyFormCard(
             key: ValueKey(
               'daily-$_month-${_selectedEmployee?.username ?? 'me'}',
             ),
             items: items,
             date: _selectedDate,
-            canEdit: canFillDate && canEditSelected,
+            canEdit: canEdit,
             lockMessage: lockMessage,
             isToday: WorkCalendar.isSameDay(_selectedDate, today),
             onPickDate: isAdmin ? _pickDailyDate : null,
@@ -493,30 +623,87 @@ class _JobDeskPageState extends State<JobDeskPage> {
             ),
             dailyEntries: _dailyEntryDates(data),
             startDate: _dailyStartDate(data),
-            holidays: holidayNames,
+            holidays: {
+              for (final h in _holidays)
+                WorkCalendar.dateOnly(h.date): h.name,
+            },
             selectedDate: _selectedDate,
             today: today,
             onSelectDate: (d) => setState(() => _selectedDate = d),
           ),
-        ],
-        if (_canViewTeam &&
-            _dailyStatus != null &&
-            _dailyStatus!.items.isNotEmpty) ...[
+          if (_canViewTeam &&
+              _dailyStatus != null &&
+              _dailyStatus!.items.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _ComplianceCard(
+              compliance: _dailyStatus!,
+              onSelectEmployee: _selectEmployeeByUsername,
+            ),
+          ],
           const SizedBox(height: 16),
-          _ComplianceCard(
-            compliance: _dailyStatus!,
-            onSelectEmployee: _selectEmployeeByUsername,
-          ),
+          for (final g in groups) ...[
+            if (showGroupHeader) ...[
+              _EntityGroupHeader(group: g, period: period),
+              const SizedBox(height: 12),
+            ],
+            for (final a in g.assignments)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _AssignmentCard(
+                  assignment: a,
+                  isAdmin: isAdmin,
+                  isOwner:
+                      a.username == SessionScope.userOf(context).username,
+                  canEditMonth: canEditMonth,
+                  period: period,
+                  onAdd: () => _addEntry(a),
+                  onEditAssignment: () => _editAssignment(a),
+                  onSetTarget: () => _setMonthlyTarget(a),
+                  onDeleteEntry: _deleteEntry,
+                  onDeleteAssignment: () => _deleteAssignment(a),
+                ),
+              ),
+            const SizedBox(height: 8),
+          ],
         ],
-        if (assignments.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          _SummaryTiles(assignments: assignments, period: period),
-        ],
-        const SizedBox(height: 28),
-        _buildSectionHeader(context, isAdmin),
+      ],
+    );
+  }
+
+  Widget _buildAssignmentSection(
+    BuildContext context,
+    bool isAdmin, {
+    required String title,
+    required String subtitle,
+    required List<KpiAssignment> assignments,
+    required String initialKind,
+    required String emptyTitle,
+    required String emptyMessage,
+    required IconData icon,
+    required KpiPeriod period,
+    required bool canEditMonth,
+  }) {
+    final groups = _groupAssignments(assignments);
+    final showGroupHeader =
+        groups.length > 1 || groups.any((g) => g.id != '__umum__');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildTabHeader(
+          context,
+          isAdmin,
+          title: title,
+          subtitle: subtitle,
+          initialKind: initialKind,
+        ),
         const SizedBox(height: 12),
         if (assignments.isEmpty)
-          _buildEmpty(context, isAdmin)
+          _buildEmptyState(
+            context,
+            title: emptyTitle,
+            message: emptyMessage,
+            icon: icon,
+          )
         else
           for (final g in groups) ...[
             if (showGroupHeader) ...[
@@ -543,6 +730,64 @@ class _JobDeskPageState extends State<JobDeskPage> {
             const SizedBox(height: 8),
           ],
       ],
+    );
+  }
+
+  Widget _buildTabHeader(
+    BuildContext context,
+    bool isAdmin, {
+    required String title,
+    required String subtitle,
+    required String initialKind,
+  }) {
+    final textTheme = Theme.of(context).textTheme;
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: textTheme.titleMedium),
+              const SizedBox(height: 2),
+              Text(subtitle, style: textTheme.bodySmall),
+            ],
+          ),
+        ),
+        if (isAdmin) ...[
+          const SizedBox(width: 12),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+            ),
+            onPressed: _selectedEmployee == null
+                ? null
+                : () => _createAssignment(initialKind),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('Tambah'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildEmptyState(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required IconData icon,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.border),
+      ),
+      child: EmptyState(
+        icon: icon,
+        title: title,
+        message: message,
+      ),
     );
   }
 
@@ -629,6 +874,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                           _selectedEmployee = _employees
                               .where((e) => e.username == v)
                               .firstOrNull;
+                          _tabInitialized = false;
                         });
                         _load(keepData: true);
                       },
@@ -679,62 +925,6 @@ class _JobDeskPageState extends State<JobDeskPage> {
     );
   }
 
-  Widget _buildSectionHeader(BuildContext context, bool isAdmin) {
-    final textTheme = Theme.of(context).textTheme;
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Indikator KPI',
-                style: textTheme.titleMedium,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                isAdmin
-                    ? 'Kelola indikator, target, dan progress karyawan'
-                    : 'Input tercatat otomatis di bulan yang dipilih',
-                style: textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-        if (isAdmin) ...[
-          const SizedBox(width: 12),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 40),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-            ),
-            onPressed: _selectedEmployee == null ? null : _createAssignment,
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Tambah'),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildEmpty(BuildContext context, bool isAdmin) {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.border),
-      ),
-      child: EmptyState(
-        icon: Icons.insights_outlined,
-        title: isAdmin
-            ? 'Belum ada indikator KPI'
-            : 'Belum ada indikator KPI bulan ini',
-        message: isAdmin
-            ? 'Tambahkan indikator untuk karyawan yang dipilih, mis. closing penjualan, client baru, tugas harian, atau target bulanan'
-            : 'Indikator KPI akan ditetapkan oleh admin',
-      ),
-    );
-  }
 }
 
 class _ErrorPanel extends StatelessWidget {

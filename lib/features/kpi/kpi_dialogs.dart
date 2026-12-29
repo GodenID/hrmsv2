@@ -80,6 +80,7 @@ Future<bool> showCreateAssignmentDialog({
   required EmployeeAccount target,
   required AuthUser user,
   required String month,
+  String? initialKind,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
@@ -87,6 +88,7 @@ Future<bool> showCreateAssignmentDialog({
       target: target,
       user: user,
       month: month,
+      initialKind: initialKind,
     ),
   );
   return ok == true;
@@ -116,11 +118,13 @@ class _CreateAssignmentDialog extends StatefulWidget {
     required this.user,
     required this.month,
     this.existing,
+    this.initialKind,
   });
   final EmployeeAccount? target;
   final AuthUser user;
   final String month;
   final KpiAssignment? existing;
+  final String? initialKind;
 
   @override
   State<_CreateAssignmentDialog> createState() =>
@@ -164,7 +168,10 @@ class _CreateAssignmentDialogState extends State<_CreateAssignmentDialog> {
         _selectedEntityIds.add(ex.entityId!);
       }
     } else {
-      _kind = 'project';
+      final initial = widget.initialKind;
+      _kind = (initial != null && kpiKinds.contains(initial))
+          ? initial
+          : 'project';
     }
   }
 
