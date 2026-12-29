@@ -42,6 +42,22 @@ class _FakeKpi implements KpiRepository {
               createdBy: 'rani',
               createdAt: now,
             ),
+            KpiEntry(
+              id: 'e0',
+              assignmentId: 'n1',
+              periodMonth: month,
+              projectName: '',
+              amount: 0,
+              clientName: '',
+              note: 'meeting vendor',
+              percentValue: null,
+              entryDate: now.subtract(const Duration(days: 1)),
+              targetValue: null,
+              actualValue: null,
+              isDone: false,
+              createdBy: 'rani',
+              createdAt: now.subtract(const Duration(days: 1)),
+            ),
           ],
         ),
       ],
@@ -118,8 +134,21 @@ void main() {
 
     // Hanya ada indikator catatan → tab Aktivitas Lainnya otomatis terpilih.
     expect(find.textContaining('Aktivitas Lainnya (1)'), findsOneWidget);
-    expect(find.text('produksi kopken'), findsOneWidget);
 
+    // Sub-tab "Hari Ini": hanya form hari ini; entri kemarin tidak tampil.
+    expect(find.text('produksi kopken'), findsOneWidget);
+    expect(find.text('meeting vendor'), findsNothing);
+
+    // Sub-tab "Riwayat": semua riwayat per tanggal, tanpa input (read-only).
+    await tester.tap(find.text('Riwayat'));
+    await tester.pump();
+    expect(find.text('produksi kopken'), findsOneWidget);
+    expect(find.text('meeting vendor'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    // Kembali ke Hari Ini, tambah baris baru, lalu simpan.
+    await tester.tap(find.text('Hari Ini'));
+    await tester.pump();
     await tester.tap(find.text('Tambah aktivitas'));
     await tester.pump();
     final fields = find.byType(TextField);

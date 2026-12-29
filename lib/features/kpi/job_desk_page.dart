@@ -69,6 +69,9 @@ class _JobDeskPageState extends State<JobDeskPage> {
   int _tab = 0;
   bool _tabInitialized = false;
 
+  /// Sub-tab di dalam tiap kategori: 0 = Hari Ini, 1 = Riwayat.
+  int _subTab = 0;
+
   bool get _isSuperAdmin =>
       SessionScope.userOf(context).role == UserRole.superadmin;
 
@@ -509,7 +512,10 @@ class _JobDeskPageState extends State<JobDeskPage> {
             'Aktivitas Lainnya (${noteItems.length})',
           ],
           selectedIndex: tab,
-          onSelect: (i) => setState(() => _tab = i),
+          onSelect: (i) => setState(() {
+            _tab = i;
+            _subTab = 0;
+          }),
         ),
         const SizedBox(height: 16),
         if (tab == 0)
@@ -578,6 +584,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
     final groups = _groupAssignments(items);
     final showGroupHeader =
         groups.length > 1 || groups.any((g) => g.id != '__umum__');
+    final showHistory = _subTab == 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -590,6 +597,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
               : 'Isi realisasi hari ini; hari yang terlewat tidak bisa ditambah',
           initialKind: 'daily_task',
         ),
+        const SizedBox(height: 8),
+        _buildSubToggle(context),
         const SizedBox(height: 12),
         if (items.isEmpty)
           _buildEmptyState(
@@ -600,21 +609,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                 : 'Admin belum menetapkan tugas harian',
             icon: Icons.checklist_rounded,
           )
-        else ...[
-          _DailyFormCard(
-            key: ValueKey(
-              'daily-$_month-${_selectedEmployee?.username ?? 'me'}',
-            ),
-            items: items,
-            date: _selectedDate,
-            canEdit: canEdit,
-            lockMessage: lockMessage,
-            isToday: WorkCalendar.isSameDay(_selectedDate, today),
-            onPickDate: isAdmin ? _pickDailyDate : null,
-            onBackToToday: _goToTodayDate,
-            onSaved: () => _load(keepData: true),
-          ),
-          const SizedBox(height: 16),
+        else if (showHistory) ...[
           _KpiCalendarCard(
             month: DateTime(
               int.parse(_month.split('-')[0]),
@@ -630,6 +625,28 @@ class _JobDeskPageState extends State<JobDeskPage> {
             selectedDate: _selectedDate,
             today: today,
             onSelectDate: (d) => setState(() => _selectedDate = d),
+          ),
+          const SizedBox(height: 16),
+          _KpiHistoryList(
+            assignments: items,
+            isAdmin: isAdmin,
+            onDeleteEntry: _deleteEntry,
+            emptyTitle: 'Belum ada riwayat',
+            emptyMessage: 'Belum ada input tugas harian di bulan ini',
+          ),
+        ] else ...[
+          _DailyFormCard(
+            key: ValueKey(
+              'daily-$_month-${_selectedEmployee?.username ?? 'me'}',
+            ),
+            items: items,
+            date: _selectedDate,
+            canEdit: canEdit,
+            lockMessage: lockMessage,
+            isToday: WorkCalendar.isSameDay(_selectedDate, today),
+            onPickDate: isAdmin ? _pickDailyDate : null,
+            onBackToToday: _goToTodayDate,
+            onSaved: () => _load(keepData: true),
           ),
           if (_canViewTeam &&
               _dailyStatus != null &&
@@ -656,6 +673,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
                       a.username == SessionScope.userOf(context).username,
                   canEditMonth: canEditMonth,
                   period: period,
+                  showEntries: false,
+                  showAddButton: false,
                   onAdd: () => _addEntry(a),
                   onEditAssignment: () => _editAssignment(a),
                   onSetTarget: () => _setMonthlyTarget(a),
@@ -688,6 +707,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
         groups.length > 1 || groups.any((g) => g.id != '__umum__');
     final today = WorkCalendar.dateOnly(DateTime.now());
     final currentUsername = SessionScope.userOf(context).username;
+    final isNote = initialKind == 'note';
+    final showHistory = _subTab == 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -698,6 +719,8 @@ class _JobDeskPageState extends State<JobDeskPage> {
           subtitle: subtitle,
           initialKind: initialKind,
         ),
+        const SizedBox(height: 8),
+        _buildSubToggle(context),
         const SizedBox(height: 12),
         if (assignments.isEmpty)
           _buildEmptyState(
@@ -705,6 +728,17 @@ class _JobDeskPageState extends State<JobDeskPage> {
             title: emptyTitle,
             message: emptyMessage,
             icon: icon,
+          )
+        else if (showHistory)
+          _KpiHistoryList(
+            assignments: assignments,
+            isAdmin: isAdmin,
+            isNote: isNote,
+            onDeleteEntry: _deleteEntry,
+            emptyTitle: 'Belum ada riwayat',
+            emptyMessage: isNote
+                ? 'Belum ada aktivitas lainnya di bulan ini'
+                : 'Belum ada input KPI bulanan di bulan ini',
           )
         else
           for (final g in groups) ...[
@@ -725,6 +759,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                         today: today,
                         isAdmin: isAdmin,
                         canEditMonth: canEditMonth,
+                        showHistory: false,
                         onPickDate: isAdmin ? _pickDailyDate : null,
                         onSaved: () => _load(keepData: true),
                         onEditAssignment: () => _editAssignment(a),
@@ -739,6 +774,7 @@ class _JobDeskPageState extends State<JobDeskPage> {
                         isOwner: a.username == currentUsername,
                         canEditMonth: canEditMonth,
                         period: period,
+                        showEntries: false,
                         onAdd: () => _addEntry(a),
                         onEditAssignment: () => _editAssignment(a),
                         onSetTarget: () => _setMonthlyTarget(a),
@@ -749,6 +785,14 @@ class _JobDeskPageState extends State<JobDeskPage> {
             const SizedBox(height: 8),
           ],
       ],
+    );
+  }
+
+  Widget _buildSubToggle(BuildContext context) {
+    return SegmentToggle(
+      options: const ['Hari Ini', 'Riwayat'],
+      selectedIndex: _subTab.clamp(0, 1),
+      onSelect: (i) => setState(() => _subTab = i),
     );
   }
 
@@ -2034,6 +2078,8 @@ class _AssignmentCard extends StatelessWidget {
     required this.isOwner,
     required this.canEditMonth,
     this.period,
+    this.showEntries = true,
+    this.showAddButton = true,
     required this.onAdd,
     required this.onEditAssignment,
     required this.onSetTarget,
@@ -2046,6 +2092,12 @@ class _AssignmentCard extends StatelessWidget {
   final bool isOwner;
   final bool canEditMonth;
   final KpiPeriod? period;
+
+  /// Tampilkan daftar entri ("Riwayat input") di dalam kartu.
+  final bool showEntries;
+
+  /// Tampilkan tombol tambah entri di dalam kartu.
+  final bool showAddButton;
   final VoidCallback onAdd;
   final VoidCallback onEditAssignment;
   final VoidCallback onSetTarget;
@@ -2191,60 +2243,63 @@ class _AssignmentCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
             child: _metricBlock(context),
           ),
-          const SizedBox(height: 8),
-          if (visible.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: Row(
-                children: [
-                  Text(
-                    'Riwayat input',
-                    style: textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: context.inkSecondary,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '${visible.length} entri',
-                    style: textTheme.bodySmall?.copyWith(fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-            for (final e in visible) _entryRow(context, e),
+          if (showEntries) ...[
             const SizedBox(height: 8),
-          ] else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text(
-                'Belum ada input untuk bulan ini',
-                style: textTheme.bodySmall,
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: _canEdit
-                ? SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 44),
+            if (visible.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Row(
+                  children: [
+                    Text(
+                      'Riwayat input',
+                      style: textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: context.inkSecondary,
                       ),
-                      onPressed: onAdd,
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: Text(style.addLabel),
                     ),
-                  )
-                : Text(
-                    assignment.kind == 'percent_admin'
-                        ? 'Indikator ini diisi oleh admin / manajemen'
-                        : (!canEditMonth
-                            ? 'Bulan yang sudah lewat tidak bisa diisi lagi'
-                            : 'Indikator ini diisi oleh admin / manajemen'),
-                    style: textTheme.bodySmall,
-                  ),
-          ),
+                    const Spacer(),
+                    Text(
+                      '${visible.length} entri',
+                      style: textTheme.bodySmall?.copyWith(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              for (final e in visible) _entryRow(context, e),
+              const SizedBox(height: 8),
+            ] else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  'Belum ada input untuk bulan ini',
+                  style: textTheme.bodySmall,
+                ),
+              ),
+          ],
+          if (showAddButton)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: _canEdit
+                  ? SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                        ),
+                        onPressed: onAdd,
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: Text(style.addLabel),
+                      ),
+                    )
+                  : Text(
+                      assignment.kind == 'percent_admin'
+                          ? 'Indikator ini diisi oleh admin / manajemen'
+                          : (!canEditMonth
+                              ? 'Bulan yang sudah lewat tidak bisa diisi lagi'
+                              : 'Indikator ini diisi oleh admin / manajemen'),
+                      style: textTheme.bodySmall,
+                    ),
+            ),
         ],
       ),
     );
@@ -2799,6 +2854,7 @@ class _DailyNotesCard extends StatefulWidget {
     required this.isAdmin,
     required this.canEditMonth,
     required this.canEdit,
+    this.showHistory = true,
     required this.onPickDate,
     required this.onSaved,
     required this.onEditAssignment,
@@ -2812,6 +2868,9 @@ class _DailyNotesCard extends StatefulWidget {
   final bool isAdmin;
   final bool canEditMonth;
   final bool canEdit;
+
+  /// Tampilkan daftar "Riwayat aktivitas" di bawah form.
+  final bool showHistory;
   final VoidCallback? onPickDate;
   final Future<void> Function() onSaved;
   final VoidCallback onEditAssignment;
@@ -3184,7 +3243,7 @@ class _DailyNotesCardState extends State<_DailyNotesCard> {
                     ),
                   ),
                 ],
-                if (historyGroups.isNotEmpty) ...[
+                if (widget.showHistory && historyGroups.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text(
                     'Riwayat aktivitas',
@@ -3269,6 +3328,303 @@ class _DailyNotesCardState extends State<_DailyNotesCard> {
                       ),
                     ),
                 ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Uraian satu entri KPI untuk daftar riwayat.
+String _kpiEntryDetail(KpiAssignment a, KpiEntry e) {
+  final parts = <String>[];
+  if (e.note == '__target__') {
+    if (a.kind == 'client') {
+      parts.add('Target ${formatNumber(e.targetValue ?? 0)} client');
+    } else {
+      parts.add('Target ${formatRupiah(e.targetValue ?? 0)}');
+    }
+    return parts.join(' · ');
+  }
+  switch (a.kind) {
+    case 'project':
+      if (e.projectName.isNotEmpty) parts.add(e.projectName);
+      parts.add(formatRupiah(e.amount));
+      break;
+    case 'client':
+      if (e.clientName.isNotEmpty) parts.add(e.clientName);
+      break;
+    case 'percent_admin':
+      parts.add(e.percentValue == null ? '-' : formatPercent(e.percentValue!));
+      break;
+    case 'daily_task':
+      if (e.note.isNotEmpty) parts.add(e.note);
+      if (e.targetValue != null) {
+        parts.add('Target ${formatNumber(e.targetValue!)}');
+      }
+      if (e.actualValue != null) {
+        parts.add('Realisasi ${formatNumber(e.actualValue!)}');
+      }
+      parts.add(e.isDone ? 'Selesai' : 'Belum selesai');
+      break;
+    case 'monthly_target':
+      parts.add('Progress ${formatRupiah(e.actualValue ?? 0)}');
+      if (e.note.isNotEmpty) parts.add(e.note);
+      break;
+    default:
+      parts.add(e.note);
+  }
+  return parts.join(' · ');
+}
+
+/// Daftar riwayat KPI per tanggal (dipakai sub-tab "Riwayat" di tiap kategori).
+class _KpiHistoryList extends StatelessWidget {
+  const _KpiHistoryList({
+    required this.assignments,
+    required this.isAdmin,
+    this.isNote = false,
+    required this.onDeleteEntry,
+    required this.emptyTitle,
+    required this.emptyMessage,
+  });
+
+  final List<KpiAssignment> assignments;
+  final bool isAdmin;
+
+  /// Mode "Aktivitas Lainnya": tampil sebagai daftar bernomor per indikator.
+  final bool isNote;
+  final void Function(KpiEntry) onDeleteEntry;
+  final String emptyTitle;
+  final String emptyMessage;
+
+  List<({DateTime date, KpiAssignment assignment, KpiEntry entry})> _entries() {
+    final list = <({DateTime date, KpiAssignment assignment, KpiEntry entry})>[];
+    for (final a in assignments) {
+      for (final e in a.entries) {
+        if (e.note == '__target__' && a.kind == 'daily_task') continue;
+        list.add((
+          date: WorkCalendar.dateOnly(e.entryDate ?? e.createdAt),
+          assignment: a,
+          entry: e,
+        ));
+      }
+    }
+    list.sort((x, y) {
+      final c = y.date.compareTo(x.date);
+      if (c != 0) return c;
+      final t = x.assignment.title
+          .toLowerCase()
+          .compareTo(y.assignment.title.toLowerCase());
+      if (t != 0) return t;
+      return x.entry.createdAt.compareTo(y.entry.createdAt);
+    });
+    return list;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = _entries();
+    if (entries.isEmpty) {
+      return Container(
+        decoration: BoxDecoration(
+          color: context.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: context.border),
+        ),
+        child: EmptyState(
+          icon: Icons.history_rounded,
+          title: emptyTitle,
+          message: emptyMessage,
+        ),
+      );
+    }
+    final byDate = <DateTime, List<({DateTime date, KpiAssignment assignment, KpiEntry entry})>>{};
+    for (final item in entries) {
+      byDate.putIfAbsent(item.date, () => []).add(item);
+    }
+    final dates = byDate.keys.toList()..sort((a, b) => b.compareTo(a));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final d in dates) _dateGroup(context, d, byDate[d]!),
+      ],
+    );
+  }
+
+  Widget _dateGroup(
+    BuildContext context,
+    DateTime date,
+    List<({DateTime date, KpiAssignment assignment, KpiEntry entry})> list,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: context.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.event_outlined,
+                size: 16,
+                color: context.inkSecondary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  DateFormatId.longDate(date),
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(
+                '${list.length} entri',
+                style: textTheme.bodySmall?.copyWith(fontSize: 12),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (isNote)
+            ..._noteGroups(context, list)
+          else
+            for (final item in list) _entryRow(context, item),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _noteGroups(
+    BuildContext context,
+    List<({DateTime date, KpiAssignment assignment, KpiEntry entry})> list,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+    final byAssignment =
+        <String, List<({DateTime date, KpiAssignment assignment, KpiEntry entry})>>{};
+    for (final item in list) {
+      byAssignment.putIfAbsent(item.assignment.id, () => []).add(item);
+    }
+    final out = <Widget>[];
+    for (final group in byAssignment.values) {
+      final a = group.first.assignment;
+      final entity = a.entityName ?? '';
+      out.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4, right: 8),
+          child: Text(
+            entity.isEmpty ? a.title : '${a.title} · $entity',
+            style: textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: context.inkSecondary,
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < group.length; i++) {
+        final e = group[i].entry;
+        out.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 4, right: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 22,
+                  child: Text(
+                    '${i + 1}.',
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Expanded(child: Text(e.note, style: textTheme.bodyMedium)),
+                if (isAdmin)
+                  InkWell(
+                    onTap: () => onDeleteEntry(e),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: context.inkTertiary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+      out.add(const SizedBox(height: 4));
+    }
+    return out;
+  }
+
+  Widget _entryRow(
+    BuildContext context,
+    ({DateTime date, KpiAssignment assignment, KpiEntry entry}) item,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+    final a = item.assignment;
+    final e = item.entry;
+    final style = kpiKindStyle(context, a.kind);
+    final detail = _kpiEntryDetail(a, e);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 6, right: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: context.surfaceMuted,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(style.icon, size: 16, color: context.inkSecondary),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  a.title,
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if ((a.entityName ?? '').isNotEmpty)
+                  Text(
+                    a.entityName!,
+                    style: textTheme.bodySmall?.copyWith(fontSize: 12),
+                  ),
+                const SizedBox(height: 1),
+                Text(
+                  detail,
+                  style: textTheme.bodySmall?.copyWith(color: context.ink),
+                ),
+              ],
+            ),
+          ),
+          if (isAdmin)
+            SizedBox(
+              width: 32,
+              height: 32,
+              child: IconButton(
+                tooltip: 'Hapus entri',
+                padding: EdgeInsets.zero,
+                iconSize: 18,
+                onPressed: () => onDeleteEntry(e),
+                icon: Icon(Icons.close_rounded, color: context.inkTertiary),
               ),
             ),
         ],
