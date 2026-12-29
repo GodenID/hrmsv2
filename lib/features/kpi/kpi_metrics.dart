@@ -237,6 +237,30 @@ bool kpiFilledOn(KpiAssignment a, DateTime date) {
   return false;
 }
 
+/// Semua entri indikator pada tanggal [date] (entryDate, atau createdAt
+/// untuk entri lama yang belum punya entryDate).
+List<KpiEntry> kpiEntriesOnDate(KpiAssignment a, DateTime date) {
+  final out = <KpiEntry>[];
+  for (final e in a.entries) {
+    final d = e.entryDate ?? e.createdAt;
+    if (d.year == date.year && d.month == date.month && d.day == date.day) {
+      out.add(e);
+    }
+  }
+  return out;
+}
+
+/// Kelompokkan entri "Aktivitas Lainnya" per tanggal, terbaru lebih dulu.
+Map<DateTime, List<KpiEntry>> groupKpiEntriesByDate(List<KpiEntry> entries) {
+  final map = <DateTime, List<KpiEntry>>{};
+  for (final e in entries) {
+    final d = WorkCalendar.dateOnly(e.entryDate ?? e.createdAt);
+    map.putIfAbsent(d, () => []).add(e);
+  }
+  final keys = map.keys.toList()..sort((a, b) => b.compareTo(a));
+  return {for (final k in keys) k: map[k]!};
+}
+
 /// Filter (cari & divisi) dan urutkan daftar rekap KPI.
 /// [sort]: `name` (A–Z), `scoreAsc`, `scoreDesc`.
 List<KpiEmployeeOverview> filterSortKpiOverview(

@@ -360,4 +360,40 @@ void main() {
       );
     });
   });
+
+  group('aktivitas lainnya per hari', () {
+    test('kpiEntriesOnDate memilih entri pada tanggal tersebut', () {
+      final a = _a(kind: 'note', entries: [
+        _e('e1', note: 'produksi kopken', entryDate: DateTime(2026, 12, 28)),
+        _e('e2', note: 'contoh', entryDate: DateTime(2026, 12, 29)),
+        _e('e3', note: 'laporan', entryDate: DateTime(2026, 12, 29)),
+      ]);
+      expect(
+        kpiEntriesOnDate(a, DateTime(2026, 12, 29)).map((e) => e.note).toList(),
+        ['contoh', 'laporan'],
+      );
+      expect(kpiEntriesOnDate(a, DateTime(2026, 12, 27)), isEmpty);
+    });
+
+    test('groupKpiEntriesByDate terbaru lebih dulu & berurutan', () {
+      final a = _a(kind: 'note', entries: [
+        _e('e1', note: 'lama', entryDate: DateTime(2026, 12, 27)),
+        _e('e2', note: 'pertama', entryDate: DateTime(2026, 12, 29)),
+        _e('e3', note: 'kedua', entryDate: DateTime(2026, 12, 29)),
+      ]);
+      final groups = groupKpiEntriesByDate(a.entries);
+      final keys = groups.keys.toList();
+      expect(keys, [DateTime(2026, 12, 29), DateTime(2026, 12, 27)]);
+      expect(
+        groups[keys.first]!.map((e) => e.note).toList(),
+        ['pertama', 'kedua'],
+      );
+    });
+
+    test('entri lama tanpa entryDate dikelompokkan berdasarkan createdAt', () {
+      final a = _a(kind: 'note', entries: [_e('e1', note: 'tanpa tanggal')]);
+      final groups = groupKpiEntriesByDate(a.entries);
+      expect(groups.keys.single, DateTime(2026, 12, 26));
+    });
+  });
 }

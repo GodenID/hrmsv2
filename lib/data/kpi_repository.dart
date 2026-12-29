@@ -278,6 +278,15 @@ abstract class KpiRepository {
     bool isTargetSet = false,
   });
   Future<void> deleteEntry({required AuthUser actor, required String id});
+
+  /// Simpan daftar "Aktivitas Lainnya" (indikator note) untuk satu tanggal.
+  /// Mengganti seluruh daftar aktivitas tanggal itu.
+  Future<void> saveDailyNotes({
+    required AuthUser actor,
+    required String assignmentId,
+    required DateTime date,
+    required List<String> items,
+  });
 }
 
 class ApiKpiRepository implements KpiRepository {
@@ -614,6 +623,23 @@ class ApiKpiRepository implements KpiRepository {
   @override
   Future<void> deleteEntry({required AuthUser actor, required String id}) async {
     final res = await _client.delete(Uri.parse('$_base/kpi/entries/$id'), headers: await _h());
+    if (res.statusCode != 200) _throw(res.body, res.statusCode);
+  }
+
+  @override
+  Future<void> saveDailyNotes({
+    required AuthUser actor,
+    required String assignmentId,
+    required DateTime date,
+    required List<String> items,
+  }) async {
+    final dateIso =
+        '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    final res = await _client.put(
+      Uri.parse('$_base/kpi/assignments/$assignmentId/daily-notes'),
+      headers: await _h(),
+      body: jsonEncode({'date': dateIso, 'items': items}),
+    );
     if (res.statusCode != 200) _throw(res.body, res.statusCode);
   }
 }

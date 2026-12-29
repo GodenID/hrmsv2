@@ -861,6 +861,38 @@ void main() {
       );
       expect(sheet.rows, isEmpty);
     });
+
+    test('detail KPI: aktivitas lainnya per tanggal entryDate', () {
+      final day = DateTime(2026, 12, 29, 8);
+      final sheet = kpiDetailSheet([
+        KpiEmployeeOverview(
+          username: 'rani',
+          fullName: 'Rani Kusuma',
+          division: 'businessDevelopment',
+          divisionLabel: 'Business Development',
+          position: 'Staf',
+          assignments: [
+            KpiAssignment(
+              id: 'n1',
+              username: 'rani',
+              fullName: 'Rani Kusuma',
+              title: 'Aktivitas lainnya',
+              kind: 'note',
+              createdBy: 'goden',
+              createdAt: DateTime(2026, 12, 1),
+              entries: [
+                entry('n-e1', note: 'produksi kopken', entryDate: day),
+                entry('n-e2', note: 'contoh', entryDate: day),
+              ],
+            ),
+          ],
+        ),
+      ]);
+      expect(sheet.rows, hasLength(2));
+      expect(sheet.rows[0][0], '29 Des 2026');
+      expect(sheet.rows[0][6], 'produksi kopken');
+      expect(sheet.rows[1][6], 'contoh');
+    });
   });
 
   group('sheet Peminjaman', () {

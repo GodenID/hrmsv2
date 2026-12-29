@@ -833,6 +833,103 @@ Router kpiRouter(Db db, Config cfg) {
     }
   });
 
+  // Simpan daftar "Aktivitas Lainnya" (indikator note) untuk satu tanggal.
+  // Mengganti seluruh daftar aktivitas tanggal itu dalam satu transaksi.
+  // Karyawan hanya boleh mengisi hari ini; admin bisa tanggal mana pun.
+  r.put('/kpi/assignments/<id>/daily-notes', (Request req, String id) async {
+    try {
+      final u = await me(req);
+      final body = await readJson(req);
+      final dateStr = (body['date'] as String? ?? '').trim();
+      final date = DateTime.tryParse(dateStr);
+      if (date == null) {
+        return json({'error': 'Tanggal tidak valid.'}, status: 400);
+      }
+      final rawItems = body['items'];
+      if (rawItems is! List) {
+        return json({'error': 'Daftar aktivitas tidak valid.'}, status: 400);
+      }
+      final items = <String>[];
+      for (final raw in rawItems) {
+        final t = raw.toString().trim();
+        if (t.isEmpty) continue;
+        if (t.length > 200) {
+          return json({'error': 'Aktivitas maksimal 200 karakter.'}, status: 400);
+        }
+        items.add(t);
+      }
+      if (items.length > 20) {
+        return json({'error': 'Maksimal 20 aktivitas per hari.'}, status: 400);
+      }
+      final dayIso =
+          '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+      final periodMonth = DateTime(date.year, date.month, 1);
+
+      final out = await db.pool.runTx((tx) async {
+        final asg = await tx.execute(Sql.named(
+            'SELECT * FROM kpi_assignments WHERE id=@id::uuid'),
+            parameters: {'id': id});
+        if (asg.isEmpty) throw const _Http(404, 'KPI tidak ditemukan.');
+        final a = asg.first.toColumnMap().map((k, v) => MapEntry(k.toString(), v));
+        final owner = (a['username'] ?? '').toString();
+        final kind = (a['kind'] ?? '').toString();
+        if (kind != 'note') {
+          throw const _Http(400, 'Indikator ini bukan Aktivitas Lainnya.');
+        }
+        final isOwner = (u['username'] ?? '') == owner;
+        final isAdmin = _isSuperAdmin(u);
+        if (!isOwner && !isAdmin) throw const _Http(403, 'Akses ditolak.');
+        if (!isAdmin) {
+          final todayWib = dateOnly(nowWib());
+          if (!dateOnly(date).isAtSameMomentAs(todayWib)) {
+            throw const _Http(
+                400,
+                'Aktivitas lainnya hanya bisa diisi hari ini dan tidak bisa ditambah setelah lewat.');
+          }
+        }
+
+        // Ganti seluruh aktivitas tanggal itu (termasuk entri lama tanpa
+        // entry_date yang dibuat pada tanggal tersebut).
+        await tx.execute(Sql.named('''
+          DELETE FROM kpi_entries
+          WHERE assignment_id = @id::uuid
+            AND (entry_date = @d::date
+              OR (entry_date IS NULL
+                AND (created_at AT TIME ZONE 'Asia/Jakarta')::date = @d::date))
+        '''), parameters: {'id': id, 'd': dayIso});
+
+        for (final t in items) {
+          await tx.execute(Sql.named('''
+            INSERT INTO kpi_entries(assignment_id, period_month, note, created_by, entry_date)
+            VALUES(@aid::uuid, @m::date, @note, @by, @ed::date)
+          '''), parameters: {
+            'aid': id,
+            'm': periodMonth.toIso8601String().substring(0, 10),
+            'note': t,
+            'by': u['username'],
+            'ed': dayIso,
+          });
+        }
+
+        final es = await tx.execute(Sql.named('''
+          SELECT * FROM kpi_entries
+          WHERE assignment_id = @id::uuid AND period_month = @m::date
+          ORDER BY COALESCE(entry_date, period_month) ASC, created_at ASC
+        '''), parameters: {
+          'id': id,
+          'm': periodMonth.toIso8601String().substring(0, 10),
+        });
+        return [
+          for (final row in es)
+            _entryJson(row.toColumnMap().map((k, v) => MapEntry(k.toString(), v))),
+        ];
+      });
+      return json({'ok': true, 'entries': out});
+    } on _Http catch (e) {
+      return json({'error': e.message}, status: e.status);
+    }
+  });
+
   r.delete('/kpi/assignments/<id>', (Request req, String id) async {
     try {
       final u = await me(req);

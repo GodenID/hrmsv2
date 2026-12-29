@@ -540,6 +540,24 @@ class _OverviewEmployeeCard extends StatelessWidget {
     final dailyFilled =
         dailyAssignments.where((a) => kpiFilledOn(a, today)).length;
 
+    final noteAssignments =
+        assignments.where((a) => a.kind == 'note').toList();
+    var noteToday = 0;
+    final noteTitles = <String>[];
+    for (final a in noteAssignments) {
+      final todayEntries = kpiEntriesOnDate(a, today);
+      noteToday += todayEntries.length;
+      for (final e in todayEntries) {
+        final t = e.note.trim();
+        if (t.isNotEmpty) noteTitles.add(t);
+      }
+    }
+    final notePreview = noteTitles.isEmpty
+        ? ''
+        : (noteTitles.join(', ').length > 80
+            ? '${noteTitles.join(', ').substring(0, 80)}…'
+            : noteTitles.join(', '));
+
     final metrics = <String>[
       if (closing.isNotEmpty)
         closingTarget > 0
@@ -552,6 +570,10 @@ class _OverviewEmployeeCard extends StatelessWidget {
       if (percent != null) 'Keuntungan ${formatPercent(percent)}',
       if (dailyAssignments.isNotEmpty)
         'Tugas harian $dailyFilled/${dailyAssignments.length} hari ini',
+      if (noteAssignments.isNotEmpty)
+        noteToday > 0
+            ? 'Aktivitas hari ini $noteToday: $notePreview'
+            : 'Aktivitas hari ini: belum ada',
     ];
 
     return Material(
